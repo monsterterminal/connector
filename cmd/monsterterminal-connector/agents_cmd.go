@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/monsterterminal/connector/internal/agents"
+	"github.com/monsterterminal/connector/internal/agents/opencode"
 	"github.com/monsterterminal/connector/internal/journal"
 	"github.com/monsterterminal/connector/internal/protocol"
 )
@@ -323,8 +324,9 @@ func (a app) agentFound(home, agent string) bool {
 	return ok
 }
 
-// adapterFor è hello.agents[].adapter (0.12.0, §1.23, ADR 0410 A5): hooks se i nostri hook sono nel
-// file dell'agente, altrimenti generic. OpenCode: generic finché il lotto L2 non porta local-api.
+// adapterFor è hello.agents[].adapter (0.12.0, §1.23, ADR 0410 A5) per gli agenti con hook: hooks se i
+// nostri hook sono nel file dell'agente, altrimenti generic. OpenCode lo decide l'adattatore local-api
+// (agentsWithAdapter).
 func (a app) adapterFor(home, agent string) string {
 	switch agent {
 	case protocol.AgentClaude, protocol.AgentCodex:
@@ -335,20 +337,24 @@ func (a app) adapterFor(home, agent string) string {
 	return protocol.AdapterGeneric
 }
 
-// agentsWithAdapter sono gli agenti rilevati con il loro adattatore, per hello.
-func (a app) agentsWithAdapter(home string) []protocol.Agent {
+// agentsWithAdapter sono gli agenti rilevati con il loro adattatore, per hello: OpenCode porta
+// local-api se il suo servizio risponde (§1.24), altrimenti generic.
+func (a app) agentsWithAdapter(home string, oc *opencode.Adapter) []protocol.Agent {
 	found := a.detect(home)
 	out := make([]protocol.Agent, 0, len(found))
 	for _, ag := range found {
 		ag.Adapter = a.adapterFor(home, ag.Agent)
+		if ag.Agent == protocol.AgentOpenCode && oc != nil {
+			ag.Adapter = oc.AdapterKind()
+		}
 		out = append(out, ag)
 	}
 	return out
 }
 
-// startAgents avvia, per run, il socket degli hook, il timer di inattività e il gestore delle
-// richieste di permesso (§2.12).
-func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journal, stateDir string) (*agents.Thresholds, *agents.Requests) {
+// startAgents avvia, per run, il socket degli hook, il timer di inattività, il gestore delle
+// richieste di permesso (§2.12) e l'adattatore local-api di OpenCode (ADR 0410 A5, §1.24).
+func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journal, stateDir string) (*agents.Thresholds, *agents.Requests, *opencode.Adapter) {
 	tr := agents.NewTracker(j, a.now, log)
 	th := agents.NewThresholds()
 	rq := agents.NewRequests(agents.RequestsConfig{Socket: a.tmuxSocket, Now: a.now, Logger: log, Probe: a.sessionProbe}, tr)
@@ -358,18 +364,26 @@ func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journ
 		}
 	}()
 	go tr.WatchIdle(ctx, agents.IdleConfig{Socket: a.tmuxSocket}, th)
-	return th, rq
+	home, _ := a.home()
+	oc := opencode.New(opencode.Config{
+		Home: home, XDGStateHome: a.getenv("XDG_STATE_HOME"), Socket: a.tmuxSocket,
+		Requests: rq, Tracker: tr, Logger: log, Now: a.now,
+	})
+	go oc.Run(ctx)
+	return th, rq, oc
 }
 
-// capabilities dichiarate in hello (§1.6): `hooks` se gli hook di Claude Code o di Codex sono installati
-// (§1.23: almeno un agente con l'adattatore);
-// `auto-update` sempre, dalla v0.7.0 (ADR 0438): il connettore sa chiedere e preparare un
-// aggiornamento. Che poi lo applichi lo dicono gli interruttori (autoUpdateEnabled in hello e
-// l'interruttore del backend), non la capacità. `catalog-install` dalla v0.8.0 (ADR 0410 A4, §1.11):
-// solo con catalog_install=yes nel file dell'host.
-func (a app) capabilities(catalogInstall bool) []string {
+// capabilities dichiarate in hello (§1.6): `hooks` se almeno un adattatore sa consegnare le richieste
+// alla card — gli hook di Claude Code o di Codex installati (§1.23) o il servizio di OpenCode
+// raggiungibile (local-api, §1.24); `auto-update` sempre, dalla v0.7.0 (ADR 0438): il connettore sa
+// chiedere e preparare un aggiornamento. Che poi lo applichi lo dicono gli interruttori
+// (autoUpdateEnabled in hello e l'interruttore del backend), non la capacità. `catalog-install` dalla
+// v0.8.0 (ADR 0410 A4, §1.11): solo con catalog_install=yes nel file dell'host.
+func (a app) capabilities(catalogInstall, localAPI bool) []string {
 	caps := []string{}
-	if home, err := a.home(); err == nil {
+	if localAPI {
+		caps = append(caps, "hooks")
+	} else if home, err := a.home(); err == nil {
 		for _, agent := range agents.HookAgents {
 			if a.adapterFor(home, agent) == protocol.AdapterHooks {
 				caps = append(caps, "hooks")

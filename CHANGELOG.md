@@ -18,12 +18,31 @@ si rilascia solo dopo che il backend accetta la 0.12.0 (lotto L3). Il merge su `
   valori fuori intervallo `MESSAGE_INVALID`); allo scadere l'hook esce senza decisione (prompt locale);
   approva → `allow`, nega/testo → `deny` con `message`, come Claude Code; EOF = `request.closed`
   `annullata`. Claude Code tiene la finestra adattiva 2/60 min. Niente `AskUserQuestion` per Codex.
-- **hello**: capacità `hooks` se Claude Code O Codex hanno i nostri hook; `agents[].adapter`
-  `hooks`|`generic` (OpenCode `generic` finché il lotto L2 non porta `local-api`).
+- **hello**: capacità `hooks` se Claude Code O Codex hanno i nostri hook O il servizio di OpenCode
+  risponde; `agents[].adapter` `hooks`|`local-api`|`generic`.
 - La riga stdout dell'hook di permesso ha ora un ordine fisso (`hookEventName`, poi `decision`): stessa
   semantica, confrontabile byte per byte nei test.
 - Test delle ricette: dalla versione 2 Codex vuole `adapter.kind` `hooks` con ultimo passo
   `hooks install -agent codex -yes`, OpenCode `local-api`; la versione 1 resta `generic` (Fase 3).
+- **Adattatore local-api di OpenCode** (spec §1.24, ADR 0410 A5; `internal/agents/opencode`). Dal 2.x
+  ogni client di OpenCode, TUI compresa, parla col servizio locale registrato in
+  `~/.local/state/opencode/service.json` (0600, `url`, `pid`, `password`, Basic `opencode:<password>`):
+  il connettore lo legge, lo sonda (`/api/info` con lo stesso pid), ascolta `permission.asked` e
+  `permission.replied` sul flusso SSE `/api/event` e, dopo ogni ricollegamento (nessun replay), rilegge
+  le pendenti per ogni cartella dei pane tmux con `opencode` in primo piano. La sessione OpenCode si
+  abbina alla sessione tmux per cartella (`GET /api/session/:id` → `data.location.directory` contro
+  `pane_current_path`, link simbolici risolti; con un solo pane opencode l'abbinamento è diretto; con
+  ambiguità la richiesta resta al terminale). `request.context` con `agent: opencode`, `action` =
+  l'azione di OpenCode, `detail` = le risorse una per riga (senza risorse, i metadati compatti), deadline
+  = finestra adattiva; `agent.state` attende-input/permesso con `source: hook`. Risposte: approva →
+  `once`, nega → `reject` «Negato dalla card di MonsterTerminal.», testo → `reject` col testo; `always`
+  non è una risposta della card. Reply 204 → `consegnata`, 404 → `superata`, altro → `non-supportata`
+  (la richiesta resta aperta). `permission.replied` dal terminale chiude senza messaggio (solo il nuovo
+  `agent.state`). Senza servizio (standalone, `--server`, file assente, pid morto, url non locale)
+  l'adattatore resta spento e OpenCode al livello generico. La password non compare mai nei log.
+  Capacità `hooks` in `hello` anche col solo servizio di OpenCode raggiungibile; `adapter: local-api`
+  per opencode. Solo il binario nativo della ricetta (`pane_current_command` = `opencode`): le
+  installazioni npm (`node`/`bun`) non si abbinano.
 
 ## v0.8.0 — 2026-11-29
 

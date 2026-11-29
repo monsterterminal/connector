@@ -64,6 +64,23 @@ type request struct {
 	decision chan Decision // bufferizzato: la risposta dalla card
 	answered bool
 	closed   bool
+	// reply (adattatore local-api, ADR 0410 A5, §1.24): consegna la decisione all'agente per la sua
+	// via e ne dichiara l'esito; nil per gli hook, che la ricevono sulla connessione.
+	reply func(context.Context, Decision) string
+}
+
+// ExternalReplyTimeout è il tetto della consegna di una decisione a un adattatore local-api: il
+// backend aspetta request.respond.result per 10 secondi.
+const ExternalReplyTimeout = 5 * time.Second
+
+// ExternalRequest è una richiesta di permesso aperta da un adattatore senza hook (local-api, ADR 0410
+// A5, §1.24): l'agente la ha già aperta per conto suo, il connettore la porta alla card.
+type ExternalRequest struct {
+	Session, Agent, Action, Detail string
+	// Reply consegna la decisione della card all'agente e dichiara l'esito: protocol.OutcomeDelivered,
+	// protocol.OutcomeSuperseded (già risolta nel terminale) o protocol.OutcomeUnsupported (non
+	// consegnabile: la richiesta resta aperta).
+	Reply func(context.Context, Decision) string
 }
 
 // kind della richiesta: permesso, o domanda con le sue domande (vuote = domanda senza questions).
@@ -301,21 +318,96 @@ func (r *Requests) HandlePermission(m HookMessage, c net.Conn) {
 
 // respond consegna una risposta dalla card: consegnata se l'hook è ancora in attesa, superata se la
 // richiesta non è aperta (sconosciuta, scaduta, già risposta o superata da un cambio di stato).
+// Per una richiesta esterna (local-api) la consegna la fa Reply, fuori dal lock, e l'esito è il suo.
 func (r *Requests) respond(b protocol.RequestRespond) string {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	q := r.byID[b.RequestID]
 	if q == nil || q.closed || q.answered {
+		r.mu.Unlock()
 		return protocol.OutcomeSuperseded
 	}
 	d, ok := decisionFor(q, b)
 	if !ok {
 		// La richiesta resta aperta: la card lo dice e lascia «Apri il terminale» (§2.12, §2.14).
+		r.mu.Unlock()
 		return protocol.OutcomeUnsupported
 	}
 	q.answered = true
-	q.decision <- d
-	return protocol.OutcomeDelivered
+	if q.reply == nil {
+		q.decision <- d
+		r.mu.Unlock()
+		return protocol.OutcomeDelivered
+	}
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), ExternalReplyTimeout)
+	defer cancel()
+	outcome := q.reply(ctx, d)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch outcome {
+	case protocol.OutcomeDelivered, protocol.OutcomeSuperseded:
+		r.forgetLocked(q)
+	default:
+		// Non consegnabile: la richiesta resta aperta, la card lascia «Apri il terminale».
+		q.answered = false
+		outcome = protocol.OutcomeUnsupported
+	}
+	return outcome
+}
+
+// OpenExternal apre una richiesta di permesso per un adattatore senza hook (local-api, ADR 0410 A5,
+// §1.24) con le stesse regole di HandlePermission: requestId UUID v4, una sola richiesta aperta per
+// sessione, request.context fuori dal giornale, attende-input/permesso col requestId, deadline =
+// finestra adattiva. Nessun timer qui: alla scadenza l'adattatore chiama CloseExternal. ok=false se
+// sessione o azione sono fuori regola.
+func (r *Requests) OpenExternal(e ExternalRequest) (id string, deadline time.Time, ok bool) {
+	if !protocol.IsSessionName(e.Session) || e.Action == "" || e.Agent == "" || e.Reply == nil {
+		return "", time.Time{}, false
+	}
+	detail, truncated := protocol.TruncateDetail(e.Detail)
+	action := e.Action
+	if len(action) > protocol.MaxRequestAction {
+		action = action[:protocol.MaxRequestAction]
+	}
+	now := r.cfg.Now()
+	q := &request{
+		id: protocol.NewUUID(), session: e.Session, decision: make(chan Decision, 1), reply: e.Reply,
+		deadline: now.Add(r.Window(e.Session)),
+	}
+	q.ctx = protocol.RequestContext{
+		RequestID: q.id, Session: e.Session, Agent: e.Agent, Kind: protocol.KindPermission,
+		Action: action, Detail: detail, Deadline: protocol.Deadline(q.deadline),
+	}
+	r.mu.Lock()
+	if prev := r.bySession[e.Session]; prev != nil {
+		r.closeLocked(prev) // una sola richiesta aperta per sessione (§2.12)
+	}
+	r.byID[q.id] = q
+	r.bySession[e.Session] = q
+	out := r.out
+	r.mu.Unlock()
+	if truncated {
+		r.cfg.Logger.Info("contesto della richiesta troncato", "sessione", e.Session)
+	}
+	if out != nil {
+		_ = out.Control(protocol.TypeRequestContext, "", q.ctx)
+	}
+	if _, err := r.tr.ApplyRequest(e.Session, e.Agent, protocol.StateWaiting, protocol.SourceHook, protocol.WaitPermission, q.id); err != nil {
+		r.cfg.Logger.Warn("stato dell'agente non registrato", "errore", err.Error())
+	}
+	r.cfg.Logger.Info("richiesta aperta", "sessione", e.Session, "agente", e.Agent, "requestId", q.id, "tipo", protocol.KindPermission, "finestra", q.deadline.Sub(now).String())
+	return q.id, q.deadline, true
+}
+
+// CloseExternal chiude senza messaggio una richiesta aperta con OpenExternal (finestra scaduta o
+// risolta nel terminale): niente request.closed, la richiesta non è stata annullata. Una
+// request.respond successiva riceve «superata».
+func (r *Requests) CloseExternal(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if q := r.byID[id]; q != nil {
+		r.closeLocked(q)
+	}
 }
 
 // decisionFor traduce la risposta della card nella decisione dell'hook. Permesso (§2.12): approva →
