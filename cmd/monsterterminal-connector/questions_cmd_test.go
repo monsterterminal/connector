@@ -21,7 +21,7 @@ import (
 const toolInputE4 = `{"questions":[{"question":"Quale frutto?","header":"Frutto","options":[{"label":"Mela","description":"rossa"},{"label":"Pera","description":"verde"}],"multiSelect":false}]}`
 
 // La riga esatta che l'hook scrive per AskUserQuestion dopo la risposta «Mela» dalla card (§2.14 fatto 3).
-const expectedLineE4 = `{"hookSpecificOutput":{"decision":{"behavior":"allow","updatedInput":{"answers":{"Quale frutto?":"Mela"},"questions":[{"header":"Frutto","multiSelect":false,"options":[{"description":"rossa","label":"Mela"},{"description":"verde","label":"Pera"}],"question":"Quale frutto?"}]}},"hookEventName":"PermissionRequest"}}` + "\n"
+const expectedLineE4 = `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"answers":{"Quale frutto?":"Mela"},"questions":[{"header":"Frutto","multiSelect":false,"options":[{"description":"rossa","label":"Mela"},{"description":"verde","label":"Pera"}],"question":"Quale frutto?"}]}}}}` + "\n"
 
 func (h *harness) hookCtx(ctx context.Context, event, pane, stdin string) (int, string) {
 	h.env["TMUX_PANE"] = pane
@@ -72,7 +72,7 @@ func TestDecodificaDelleDomandeDiClaudeCode(t *testing.T) {
 func TestDecisionePerLaDomanda(t *testing.T) {
 	qs := askQuestions(json.RawMessage(toolInputE4))
 	d := questionDecision(agents.Decision{Behavior: "allow", Answers: []protocol.Answer{{Question: "Quale frutto?", Text: "Mela"}}}, json.RawMessage(toolInputE4), qs)
-	raw, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": d}})
+	raw, _ := json.Marshal(hookOutput{Output: hookSpecificOutput{HookEventName: "PermissionRequest", Decision: d}})
 	if string(raw)+"\n" != expectedLineE4 {
 		t.Fatalf("riga:\n%s\nattesa:\n%s", raw, expectedLineE4)
 	}
