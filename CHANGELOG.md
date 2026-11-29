@@ -1,9 +1,12 @@
 # Changelog
 
-## v0.8.0 — in preparazione
+## v0.8.0 — 2026-11-29
 
-Non ancora rilasciata né firmata: il rilascio lo decide il Decisore a collaudo verde. Protocollo sempre
-1; il connettore implementa gli schemi 0.11.0 (ADR 0410 A4) e lo dichiara con `X-MonsterTerminal-Schema`.
+Rilascio deciso dal Decisore il 2026-11-29 (collaudo L5 della Fase 3 su questo binario); firma del
+manifest e di `install.sh` del BOSS con `scripts/firma-rilascio.sh 0.8.0`. Tagliata PRIMA del lotto L1
+della Fase 2 (#40, schemi 0.12.0): questo binario parla ancora 0.11.0 e il backend in produzione lo
+accetta (ADR 0410 A5, vincolo D8: la 0.9.0 esce solo dopo il backend che accetta la 0.12.0). Protocollo
+sempre 1; il connettore implementa gli schemi 0.11.0 (ADR 0410 A4) e lo dichiara con `X-MonsterTerminal-Schema`.
 Solo aggiunte: un backend che non manda `catalog.install` non vede differenze, salvo `hello.agents`
 popolato.
 
