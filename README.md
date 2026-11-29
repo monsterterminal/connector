@@ -16,9 +16,10 @@ anche quando il collegamento cade.
 > [Aggiornare](#aggiornare)).
 >
 > In preparazione per la v0.8.0: il **catalogo di ricette firmate** (ADR 0410 A4), cioè l'installazione
-> di Claude Code, Codex e OpenCode confermata dal pannello, e il rilevamento degli agenti in `hello`;
-> l'**adattatore local-api di OpenCode** (ADR 0410 A5), cioè le richieste di permesso di OpenCode lette dal
-> suo servizio locale e risposte dalla card. Cosa non c'è ancora: l'adattatore con hook di Codex CLI.
+> di Claude Code, Codex e OpenCode confermata dal pannello, e il rilevamento degli agenti in `hello`.
+> Dalla v0.9.0 (Fase 2, ADR 0410 A5) anche Codex CLI ha l'adattatore con hook (§1.23) e OpenCode
+> l'adattatore `local-api` (§1.24): le sue richieste di permesso sono lette dal suo servizio locale e
+> risposte dalla card.
 
 ## Uso
 
@@ -35,6 +36,10 @@ monsterterminal-connector run
 # e aggiunge i propri hook nelle impostazioni dell'utente (~/.claude/settings.json); -yes senza terminale
 monsterterminal-connector hooks install
 monsterterminal-connector hooks remove
+# notifiche di Codex CLI (v0.9.0, §1.23): stessa domanda, hook in $CODEX_HOME/hooks.json (~/.codex/hooks.json);
+# Codex li esegue solo dopo che li hai approvati con /hooks nella sua TUI
+monsterterminal-connector hooks install -agent codex
+monsterterminal-connector hooks remove -agent codex
 # aiutanti delle ricette del catalogo (v0.8.0): li chiamano i passi run, senza shell; le cartelle
 # relative si intendono dalla home dell'utente del connettore (senza shell `~` non si espande)
 monsterterminal-connector catalog path-add .local/opencode
@@ -102,7 +107,13 @@ non valido — ricollegarsi non serve, occorre una nuova registrazione, e il ser
   hook <evento>`, che ricava la sessione tmux da `TMUX_PANE` e la passa al connettore su un socket locale
   (`hook.sock` nella cartella di stato, `0600`); il connettore scrive `agent.state` nel giornale solo
   quando lo stato cambia. Solo metadati: mai prompt, output o comandi. Il comando `hook` non blocca mai
-  Claude Code e non scrive nulla, con una sola eccezione voluta: l'hook di permesso.
+  Claude Code e non scrive nulla, con una sola eccezione voluta: l'hook di permesso. Dalla v0.9.0 lo
+  stesso comando serve Codex CLI (§1.23, ADR 0410 A5): `hooks install -agent codex` lo scrive in
+  `$CODEX_HOME/hooks.json` come `hook -agent codex <evento>` per gli eventi che Codex 0.172.0 emette
+  davvero (`UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `Stop`, `Interrupt`, `SessionEnd`:
+  niente `Notification` né `StopFailure`), e `agent.state` porta `codex`. In `hello` la capacità
+  `hooks` vale se almeno uno dei due agenti ha i nostri hook, e `agents[].adapter` (schemi 0.12.0)
+  dice per ciascuno `hooks` o `generic`.
 - **Richieste di permesso** (§2.9, §2.12; §1.21 «Hook di permesso»): `hook PermissionRequest` porta al
   connettore lo strumento e il comando esatto; il connettore manda `request.context` al backend fuori
   dal giornale, scrive `attende-input`/`permesso` col `requestId`, e tiene l'hook in attesa della
@@ -112,7 +123,13 @@ non valido — ricollegarsi non serve, occorre una nuova registrazione, e il ser
   allow; `nega` e `testo` → deny, col testo come motivo) con esito `consegnata`; una risposta tardiva o
   su una richiesta chiusa ha esito `superata`. La risposta data nel terminale chiude la richiesta al
   cambio di stato (`PostToolUse` → `lavora`). Una sola richiesta aperta per sessione; dopo ogni
-  `welcome` si rimanda il contesto delle richieste aperte.
+  `welcome` si rimanda il contesto delle richieste aperte. Per Codex (§1.23) l'hook di permesso è
+  bloccante — finché vive la TUI non mostra il prompt — quindi l'attesa non è la finestra adattiva ma
+  `codexHookWaitSeconds` della configurazione dell'host (`welcome`, `config.update`; 60 s di default,
+  10..600 per server): la `deadline` del contesto la riflette, e allo scadere l'hook esce senza decisione
+  e la domanda torna al terminale. La riga di risposta è la stessa (`hookSpecificOutput.decision` con
+  `allow`/`deny` e `message`); l'annullamento è l'EOF che Codex produce uccidendo l'hook. Le domande di
+  Codex restano al livello generico.
 - **Domande dell'agente** (§2.14, §1.21; ADR 0410 A2): Claude Code fa le domande con lo strumento
   `AskUserQuestion` ed emette per quello lo stesso `PermissionRequest`. L'adattatore lo riconosce e
   apre una richiesta `domanda` con le `questions` (testo, intestazione, opzioni, `multiSelect`, nei

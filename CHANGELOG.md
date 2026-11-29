@@ -1,9 +1,56 @@
 # Changelog
 
-## v0.8.0 — in preparazione
+## v0.9.0 — in preparazione (Fase 2 «Codex e OpenCode», ADR 0410 A5)
 
-Non ancora rilasciata né firmata: il rilascio lo decide il Decisore a collaudo verde. Protocollo sempre
-1; il connettore implementa gli schemi 0.11.0 (ADR 0410 A4) e lo dichiara con `X-MonsterTerminal-Schema`.
+Non ancora rilasciata né firmata. Protocollo sempre 1; il connettore implementa gli schemi 0.12.0 e lo
+dichiara con `X-MonsterTerminal-Schema`. **Vincolo di rilascio** (decisione del Decisore 2026-11-29): `hello`
+porta `agents[].adapter`, che un backend fermo alla 0.11.0 rifiuta come `MESSAGE_INVALID`; questa versione
+si rilascia solo dopo che il backend accetta la 0.12.0 (lotto L3). Il merge su `main` non è un rilascio.
+
+- **Adattatore di Codex CLI** (spec §1.23; lotto L1). `hooks install -agent codex` (consenso,
+  idempotente, copia di sicurezza) scrive `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) nella
+  forma che Codex 0.172.0 legge, con `monsterterminal-connector hook -agent codex -state-dir … <evento>`
+  per `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `Stop`, `Interrupt`, `SessionEnd`; timeout
+  660 s per il permesso e 3 s dove Codex taglia (`SessionEnd`, `Interrupt`). Stampa l'avviso sulla
+  fiducia (`/hooks` nella TUI) e sull'attesa. `hooks remove -agent codex` toglie solo i nostri.
+- **Richieste di Codex**: `request.context` e `agent.state` con `agent: codex`; `deadline` = adesso +
+  `codexHookWaitSeconds` (host-config 0.12.0, 10..600, assente = 60; da `welcome` e `config.update`,
+  valori fuori intervallo `MESSAGE_INVALID`); allo scadere l'hook esce senza decisione (prompt locale);
+  approva → `allow`, nega/testo → `deny` con `message`, come Claude Code; EOF = `request.closed`
+  `annullata`. Claude Code tiene la finestra adattiva 2/60 min. Niente `AskUserQuestion` per Codex.
+- **hello**: capacità `hooks` se Claude Code O Codex hanno i nostri hook O il servizio di OpenCode
+  risponde; `agents[].adapter` `hooks`|`local-api`|`generic`.
+- La riga stdout dell'hook di permesso ha ora un ordine fisso (`hookEventName`, poi `decision`): stessa
+  semantica, confrontabile byte per byte nei test.
+- Test delle ricette: dalla versione 2 Codex vuole `adapter.kind` `hooks` con ultimo passo
+  `hooks install -agent codex -yes`, OpenCode `local-api`; la versione 1 resta `generic` (Fase 3).
+- **Adattatore local-api di OpenCode** (spec §1.24, ADR 0410 A5; `internal/agents/opencode`). Dal 2.x
+  ogni client di OpenCode, TUI compresa, parla col servizio locale registrato in
+  `~/.local/state/opencode/service.json` (0600, `url`, `pid`, `password`, Basic `opencode:<password>`):
+  il connettore lo legge, lo sonda (`/api/info` con lo stesso pid), ascolta `permission.asked` e
+  `permission.replied` sul flusso SSE `/api/event` e, dopo ogni ricollegamento (nessun replay), rilegge
+  le pendenti per ogni cartella dei pane tmux con `opencode` in primo piano. La sessione OpenCode si
+  abbina alla sessione tmux per cartella (`GET /api/session/:id` → `data.location.directory` contro
+  `pane_current_path`, link simbolici risolti; con un solo pane opencode l'abbinamento è diretto; con
+  ambiguità la richiesta resta al terminale). `request.context` con `agent: opencode`, `action` =
+  l'azione di OpenCode, `detail` = le risorse una per riga (senza risorse, i metadati compatti), deadline
+  = finestra adattiva; `agent.state` attende-input/permesso con `source: hook`. Risposte: approva →
+  `once`, nega → `reject` «Negato dalla card di MonsterTerminal.», testo → `reject` col testo; `always`
+  non è una risposta della card. Reply 204 → `consegnata`, 404 → `superata`, altro → `non-supportata`
+  (la richiesta resta aperta). `permission.replied` dal terminale chiude senza messaggio (solo il nuovo
+  `agent.state`). Senza servizio (standalone, `--server`, file assente, pid morto, url non locale)
+  l'adattatore resta spento e OpenCode al livello generico. La password non compare mai nei log.
+  Capacità `hooks` in `hello` anche col solo servizio di OpenCode raggiungibile; `adapter: local-api`
+  per opencode. Solo il binario nativo della ricetta (`pane_current_command` = `opencode`): le
+  installazioni npm (`node`/`bun`) non si abbinano.
+
+## v0.8.0 — 2026-11-29
+
+Rilascio deciso dal Decisore il 2026-11-29 (collaudo L5 della Fase 3 su questo binario); firma del
+manifest e di `install.sh` del BOSS con `scripts/firma-rilascio.sh 0.8.0`. Tagliata PRIMA del lotto L1
+della Fase 2 (#40, schemi 0.12.0): questo binario parla ancora 0.11.0 e il backend in produzione lo
+accetta (ADR 0410 A5, vincolo D8: la 0.9.0 esce solo dopo il backend che accetta la 0.12.0). Protocollo
+sempre 1; il connettore implementa gli schemi 0.11.0 (ADR 0410 A4) e lo dichiara con `X-MonsterTerminal-Schema`.
 Solo aggiunte: un backend che non manda `catalog.install` non vede differenze, salvo `hello.agents`
 popolato.
 
@@ -37,27 +84,6 @@ popolato.
   cartella, niente symlink che escono, tetto di 1 GiB). Le cartelle relative si intendono dalla home
   dell'utente del connettore.
 - `mt-fakeserver`: comando `catalog.install` e progresso, esiti ed eventi del catalogo nello status-file.
-- **Schemi 0.12.0** (ADR 0410 A5, Fase 2): `hello.agents[].adapter` (`hooks` | `local-api` | `generic`) e
-  `config.update.codexHookWaitSeconds`; i messaggi delle richieste e i loro enum non cambiano.
-- **Adattatore local-api di OpenCode** (spec §1.24, ADR 0410 A5; `internal/agents/opencode`). Dal 2.x
-  ogni client di OpenCode, TUI compresa, parla col servizio locale registrato in
-  `~/.local/state/opencode/service.json` (0600, `url`, `pid`, `password`, Basic `opencode:<password>`):
-  il connettore lo legge, lo sonda (`/api/info` con lo stesso pid), ascolta `permission.asked` e
-  `permission.replied` sul flusso SSE `/api/event` e, dopo ogni ricollegamento (nessun replay), rilegge
-  le pendenti per ogni cartella dei pane tmux con `opencode` in primo piano. La sessione OpenCode si
-  abbina alla sessione tmux per cartella (`GET /api/session/:id` → `data.location.directory` contro
-  `pane_current_path`, link simbolici risolti; con un solo pane opencode l'abbinamento è diretto; con
-  ambiguità la richiesta resta al terminale). `request.context` con `agent: opencode`, `action` =
-  l'azione di OpenCode, `detail` = le risorse una per riga (senza risorse, i metadati compatti), deadline
-  = finestra adattiva; `agent.state` attende-input/permesso con `source: hook`. Risposte: approva →
-  `once`, nega → `reject` «Negato dalla card di MonsterTerminal.», testo → `reject` col testo; `always`
-  non è una risposta della card. Reply 204 → `consegnata`, 404 → `superata`, altro → `non-supportata`
-  (la richiesta resta aperta). `permission.replied` dal terminale chiude senza messaggio (solo il nuovo
-  `agent.state`). Senza servizio (standalone, `--server`, file assente, pid morto, url non locale)
-  l'adattatore resta spento e OpenCode al livello generico. La password non compare mai nei log.
-  Capacità `hooks` in `hello` anche col solo servizio di OpenCode raggiungibile; `adapter: local-api`
-  per opencode. Solo il binario nativo della ricetta (`pane_current_command` = `opencode`): le
-  installazioni npm (`node`/`bun`) non si abbinano.
 
 ## v0.7.1 — 2026-11-23
 

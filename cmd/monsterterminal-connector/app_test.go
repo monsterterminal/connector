@@ -52,6 +52,7 @@ type harness struct {
 	panes     map[string]string       // pannello tmux → sessione, per il comando hook
 	attached  bool                    // un client collegato e attivo sulla sessione (finestra breve, §2.12)
 	agents    func() []protocol.Agent // agenti «rilevati» (§1.11); nil = nessuno
+	codex     bool                    // Codex «installato» (lookup riuscito) per hooks install -agent codex (§1.23)
 }
 
 func newHarness(t *testing.T) *harness {

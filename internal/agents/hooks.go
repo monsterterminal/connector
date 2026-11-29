@@ -9,11 +9,18 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/monsterterminal/connector/internal/protocol"
 )
 
 // HookEvents sono gli eventi di Claude Code che l'adattatore ascolta (spec §1.21; PermissionRequest
 // e PostToolUse dalla fetta 2, §2.12).
 var HookEvents = []string{"UserPromptSubmit", "Notification", "PermissionRequest", "PostToolUse", "Stop", "StopFailure", "SessionEnd"}
+
+// CodexHookEvents sono gli eventi di Codex CLI 0.172.0 che l'adattatore ascolta (spec §1.23 punto 5):
+// quelli che Codex emette davvero (`hooks/src/lib.rs` al tag rust-v0.172.0), più Interrupt (turno
+// interrotto); non esistono Notification né StopFailure.
+var CodexHookEvents = []string{"UserPromptSubmit", "PermissionRequest", "PostToolUse", "Stop", "Interrupt", "SessionEnd"}
 
 // hookTimeoutSeconds: il comando `hook` esce subito; il tetto protegge Claude Code se il socket non risponde.
 const hookTimeoutSeconds = 10
@@ -22,12 +29,45 @@ const hookTimeoutSeconds = 10
 // finestra adattiva, al più 60 minuti (§2.12); un minuto in più perché sia il connettore a chiuderla.
 const PermissionHookTimeoutSeconds = 3660
 
-// HookTimeout è il timeout scritto nelle impostazioni per l'evento.
-func HookTimeout(event string) int {
+// CodexPermissionHookTimeoutSeconds: l'hook di permesso di Codex aspetta al più codexHookWaitSeconds
+// (tetto 600, §1.11); un minuto in più perché sia il connettore a chiuderlo. Il file è statico: l'attesa
+// vera la impone il connettore con il valore della configurazione, questo è solo la rete di sicurezza.
+const CodexPermissionHookTimeoutSeconds = protocol.MaxCodexHookWaitSeconds + 60
+
+// codexShortHookTimeoutSeconds: Codex 0.172.0 taglia a 3 s il timeout di SessionEnd e Interrupt e
+// avvisa se ne dichiariamo uno più lungo (`hooks/src/engine/discovery.rs`, normalize_command_hook).
+const codexShortHookTimeoutSeconds = 3
+
+// HookTimeout è il timeout scritto nelle impostazioni di Claude Code per l'evento.
+func HookTimeout(event string) int { return HookTimeoutFor(protocol.AgentClaude, event) }
+
+// HookTimeoutFor è il timeout scritto nel file degli hook dell'agente per l'evento.
+func HookTimeoutFor(agent, event string) int {
+	if agent == protocol.AgentCodex {
+		switch event {
+		case "PermissionRequest":
+			return CodexPermissionHookTimeoutSeconds
+		case "SessionEnd", "Interrupt":
+			return codexShortHookTimeoutSeconds
+		}
+		return hookTimeoutSeconds
+	}
 	if event == "PermissionRequest" {
 		return PermissionHookTimeoutSeconds
 	}
 	return hookTimeoutSeconds
+}
+
+// hookEventsFor sono gli eventi che hooks install registra per l'agente; nil per un agente senza
+// adattatore con hook.
+func hookEventsFor(agent string) []string {
+	switch agent {
+	case protocol.AgentClaude:
+		return HookEvents
+	case protocol.AgentCodex:
+		return CodexHookEvents
+	}
+	return nil
 }
 
 // FindClaude cerca Claude Code sull'host: nel PATH, poi nei percorsi d'installazione più comuni.
@@ -51,6 +91,27 @@ func FindClaude(home string) (string, bool) {
 // SettingsPath è il file delle impostazioni utente di Claude Code.
 func SettingsPath(home string) string { return filepath.Join(home, ".claude", "settings.json") }
 
+// CodexHooksPath è il file degli hook utente di Codex (§1.23): `$CODEX_HOME/hooks.json`, default
+// `~/.codex/hooks.json` (Codex 0.172.0, `hooks/src/engine/discovery.rs` load_hooks_json sulla cartella
+// del layer utente). codexHome è il valore di CODEX_HOME, vuoto se non impostato.
+func CodexHooksPath(home, codexHome string) string {
+	if codexHome == "" {
+		codexHome = filepath.Join(home, ".codex")
+	}
+	return filepath.Join(codexHome, "hooks.json")
+}
+
+// HooksPathFor è il file degli hook dell'agente; ok=false per un agente senza adattatore con hook.
+func HooksPathFor(agent, home, codexHome string) (string, bool) {
+	switch agent {
+	case protocol.AgentClaude:
+		return SettingsPath(home), true
+	case protocol.AgentCodex:
+		return CodexHooksPath(home, codexHome), true
+	}
+	return "", false
+}
+
 // isOurs riconosce un comando di hook scritto da questo connettore, anche se il binario è stato spostato.
 func isOurs(cmd string) bool {
 	return strings.Contains(cmd, "monsterterminal-connector") && strings.Contains(cmd, " hook ")
@@ -58,12 +119,26 @@ func isOurs(cmd string) bool {
 
 // HookCommand è il comando che Claude Code esegue per un evento.
 func HookCommand(bin, stateDir, event string) (string, error) {
+	return HookCommandFor(protocol.AgentClaude, bin, stateDir, event)
+}
+
+// HookCommandFor è il comando che l'agente esegue per un evento. Per Claude Code è quello di sempre;
+// per Codex porta `-agent codex` prima di -state-dir (§1.23: lo stesso comando `hook` riconosce
+// l'agente dal comando installato). Il flag è deterministico e visibile nel file, a differenza di
+// un'inferenza dai campi dello stdin, che cambiano fra versioni.
+func HookCommandFor(agent, bin, stateDir, event string) (string, error) {
 	for _, s := range []string{bin, stateDir} {
 		if s == "" || strings.ContainsAny(s, " \t\n'\"\\$`;&|<>") {
 			return "", fmt.Errorf("percorso non utilizzabile in un comando di hook: %q", s)
 		}
 	}
-	return fmt.Sprintf("%s hook -state-dir %s %s", bin, stateDir, event), nil
+	switch agent {
+	case protocol.AgentClaude:
+		return fmt.Sprintf("%s hook -state-dir %s %s", bin, stateDir, event), nil
+	case protocol.AgentCodex:
+		return fmt.Sprintf("%s hook -agent %s -state-dir %s %s", bin, protocol.AgentCodex, stateDir, event), nil
+	}
+	return "", fmt.Errorf("agente %q senza adattatore con hook", agent)
 }
 
 func readSettings(path string) (map[string]any, os.FileMode, error) {
@@ -148,8 +223,18 @@ func entryHasOurs(entry any) bool {
 	return false
 }
 
-// Installed dice se gli hook del connettore sono nelle impostazioni (capacità `hooks` di hello).
-func Installed(path string) bool {
+// Installed dice se gli hook del connettore per Claude Code sono nelle impostazioni (capacità `hooks`
+// di hello).
+func Installed(path string) bool { return InstalledFor(protocol.AgentClaude, path) }
+
+// InstalledFor dice se nel file ci sono i nostri hook per tutti gli eventi dell'agente. Il file di Codex
+// (`hooks.json`) ha la stessa forma di `settings.json#hooks`: evento → gruppi → handler (sorgenti
+// 0.172.0, `protocol/src/hooks.rs` MatcherGroup e HookHandlerConfig).
+func InstalledFor(agent, path string) bool {
+	events := hookEventsFor(agent)
+	if events == nil {
+		return false
+	}
 	m, _, err := readSettings(path)
 	if err != nil {
 		return false
@@ -158,7 +243,7 @@ func Installed(path string) bool {
 	if err != nil {
 		return false
 	}
-	for _, ev := range HookEvents {
+	for _, ev := range events {
 		list, _ := hm[ev].([]any)
 		found := false
 		for _, e := range list {
@@ -173,9 +258,20 @@ func Installed(path string) bool {
 	return true
 }
 
-// Install aggiunge gli hook mancanti e lascia intatti tutti gli altri. Idempotente: se sono già tutti
-// presenti non scrive nulla. Prima di scrivere copia il file com'era.
+// Install aggiunge gli hook di Claude Code mancanti e lascia intatti tutti gli altri. Idempotente: se
+// sono già tutti presenti non scrive nulla. Prima di scrivere copia il file com'era.
 func Install(path, bin, stateDir string, now time.Time) (changed bool, backup string, err error) {
+	return InstallFor(protocol.AgentClaude, path, bin, stateDir, now)
+}
+
+// InstallFor è Install per l'agente: stesso file per forma, eventi, comando e timeout dell'agente. Non
+// aggiunge chiavi di primo livello oltre a `hooks`: Codex rifiuta un `hooks.json` con altre chiavi
+// (`config/src/hook_config.rs`, deny_unknown_fields: solo `description` e `hooks`).
+func InstallFor(agent, path, bin, stateDir string, now time.Time) (changed bool, backup string, err error) {
+	events := hookEventsFor(agent)
+	if events == nil {
+		return false, "", fmt.Errorf("agente %q senza adattatore con hook", agent)
+	}
 	m, mode, err := readSettings(path)
 	if err != nil {
 		return false, "", err
@@ -184,8 +280,8 @@ func Install(path, bin, stateDir string, now time.Time) (changed bool, backup st
 	if err != nil {
 		return false, "", err
 	}
-	for _, ev := range HookEvents {
-		cmd, err := HookCommand(bin, stateDir, ev)
+	for _, ev := range events {
+		cmd, err := HookCommandFor(agent, bin, stateDir, ev)
 		if err != nil {
 			return false, "", err
 		}
@@ -200,7 +296,7 @@ func Install(path, bin, stateDir string, now time.Time) (changed bool, backup st
 			continue
 		}
 		hm[ev] = append(list, map[string]any{
-			"hooks": []any{map[string]any{"type": "command", "command": cmd, "timeout": HookTimeout(ev)}},
+			"hooks": []any{map[string]any{"type": "command", "command": cmd, "timeout": HookTimeoutFor(agent, ev)}},
 		})
 		changed = true
 	}

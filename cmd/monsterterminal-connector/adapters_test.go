@@ -11,7 +11,7 @@ import (
 )
 
 func TestCapabilityHooksConSoloOpenCode(t *testing.T) {
-	a := app{home: func() (string, error) { return t.TempDir(), nil }} // nessun hook di Claude installato
+	a := app{home: func() (string, error) { return t.TempDir(), nil }, getenv: func(string) string { return "" }} // nessun hook installato
 	if got := a.capabilities(false, false); len(got) != 1 || got[0] != "auto-update" {
 		t.Fatalf("senza adattatori: %v", got)
 	}
@@ -24,15 +24,19 @@ func TestCapabilityHooksConSoloOpenCode(t *testing.T) {
 	}
 }
 
-func TestAdapterForInHello(t *testing.T) {
-	a := app{home: func() (string, error) { return t.TempDir(), nil }}
-	oc := opencode.New(opencode.Config{Home: t.TempDir()}) // mai avviato: non raggiungibile
+func TestAgentsWithAdapterInHello(t *testing.T) {
 	list := []protocol.Agent{{Agent: protocol.AgentClaude, Version: "2"}, {Agent: protocol.AgentCodex}, {Agent: protocol.AgentOpenCode, Version: "2.4.2"}}
-	got := a.adapterFor(list, oc)
+	a := app{
+		home:         func() (string, error) { return t.TempDir(), nil },
+		getenv:       func(string) string { return "" },
+		detectAgents: func(string) []protocol.Agent { return list },
+	}
+	oc := opencode.New(opencode.Config{Home: t.TempDir()}) // mai avviato: non raggiungibile
+	got := a.agentsWithAdapter("/home/u", oc)
 	if len(got) != 3 || got[0].Adapter != protocol.AdapterGeneric || got[1].Adapter != protocol.AdapterGeneric || got[2].Adapter != protocol.AdapterGeneric || got[2].Version != "2.4.2" {
 		t.Fatalf("%+v", got)
 	}
-	if got := a.adapterFor(list, nil); got[2].Adapter != protocol.AdapterGeneric {
+	if got := a.agentsWithAdapter("/home/u", nil); got[2].Adapter != protocol.AdapterGeneric {
 		t.Fatalf("senza adattatore: %+v", got)
 	}
 	for _, g := range got {

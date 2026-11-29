@@ -23,6 +23,11 @@ import (
 // (che Claude Code mostra in parallelo, §1.21) o la card (request.respond). L'hook riceve una riga
 // Decision; una riga vuota = nessuna decisione, il prompt resta. Se l'hook chiude la connessione prima
 // (SIGTERM all'Esc sul prompt, §2.14) la richiesta è annullata: request.closed al backend.
+//
+// Codex (Fase 2, §1.23, ADR 0410 A5) passa dallo stesso hook con `agent: codex`, ma il suo hook è
+// bloccante: finché vive la TUI non mostra il prompt. Perciò l'attesa non è la finestra adattiva ma
+// codexHookWaitSeconds della configurazione dell'host (60 s di default, 10..600; §1.11): allo scadere
+// l'hook esce senza decisione e il prompt torna al terminale. L'annullamento è lo stesso EOF.
 
 // Out è la connessione vista dal gestore: solo messaggi di controllo.
 type Out interface {
@@ -39,6 +44,9 @@ type RequestsConfig struct {
 	ShortWindow, LongWindow time.Duration
 	// ActiveWithin: da quanto l'ultima attività deve essere recente perché il client conti come attivo.
 	ActiveWithin time.Duration
+	// CodexWait è l'attesa dell'hook di Codex (§1.23): zero = 60 s; la aggiorna SetCodexWait a ogni
+	// welcome e config.update.
+	CodexWait time.Duration
 	// Probe legge la sessione tmux; nil = tmux dal PATH sul socket Socket.
 	Probe  SessionProbe
 	Tmux   string
@@ -100,6 +108,9 @@ func NewRequests(cfg RequestsConfig, tr *Tracker) *Requests {
 	}
 	if cfg.ActiveWithin == 0 {
 		cfg.ActiveWithin = 5 * time.Minute
+	}
+	if cfg.CodexWait == 0 {
+		cfg.CodexWait = protocol.DefaultCodexHookWaitSeconds * time.Second
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -170,6 +181,28 @@ func (r *Requests) Window(session string) time.Duration {
 	return r.cfg.LongWindow
 }
 
+// SetCodexWait applica l'attesa dell'hook di Codex ricevuta in welcome o config.update (§1.11). Vale
+// per le richieste aperte da qui in avanti: quella in corso tiene la scadenza già annunciata alla card.
+func (r *Requests) SetCodexWait(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	r.mu.Lock()
+	r.cfg.CodexWait = d
+	r.mu.Unlock()
+}
+
+// windowFor è l'attesa di una richiesta: per Codex l'attesa configurata (§1.23), per gli altri la
+// finestra adattiva della sessione (§2.12).
+func (r *Requests) windowFor(agent, session string) time.Duration {
+	if agent == protocol.AgentCodex {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.cfg.CodexWait
+	}
+	return r.Window(session)
+}
+
 // Open conta le richieste aperte (per i test e i log).
 func (r *Requests) Open() int {
 	r.mu.Lock()
@@ -203,13 +236,17 @@ func (r *Requests) HandlePermission(m HookMessage, c net.Conn) {
 			r.cfg.Logger.Warn("domande fuori dallo schema, la card resta al testo libero", "sessione", m.Session, "domande", len(m.Questions))
 		}
 	}
+	agent := m.AgentID()
+	if !IsHookAgent(agent) {
+		return // una riga di un agente sconosciuto non apre niente: il prompt resta nel terminale
+	}
 	now := r.cfg.Now()
 	q := &request{
 		id: protocol.NewUUID(), session: m.Session, conn: c, decision: make(chan Decision, 1),
-		deadline: now.Add(r.Window(m.Session)),
+		deadline: now.Add(r.windowFor(agent, m.Session)),
 	}
 	q.ctx = protocol.RequestContext{
-		RequestID: q.id, Session: m.Session, Agent: protocol.AgentClaude, Kind: kind,
+		RequestID: q.id, Session: m.Session, Agent: agent, Kind: kind,
 		Action: action, Detail: detail, Deadline: protocol.Deadline(q.deadline), Questions: questions,
 	}
 	waitingFor := protocol.WaitPermission
@@ -230,10 +267,10 @@ func (r *Requests) HandlePermission(m HookMessage, c net.Conn) {
 	if out != nil {
 		_ = out.Control(protocol.TypeRequestContext, "", q.ctx)
 	}
-	if _, err := r.tr.ApplyRequest(m.Session, protocol.AgentClaude, protocol.StateWaiting, protocol.SourceHook, waitingFor, q.id); err != nil {
+	if _, err := r.tr.ApplyRequest(m.Session, agent, protocol.StateWaiting, protocol.SourceHook, waitingFor, q.id); err != nil {
 		r.cfg.Logger.Warn("stato dell'agente non registrato", "errore", err.Error())
 	}
-	r.cfg.Logger.Info("richiesta aperta", "sessione", m.Session, "requestId", q.id, "tipo", kind, "domande", len(questions), "finestra", q.deadline.Sub(now).String())
+	r.cfg.Logger.Info("richiesta aperta", "sessione", m.Session, "agente", agent, "requestId", q.id, "tipo", kind, "domande", len(questions), "finestra", q.deadline.Sub(now).String())
 
 	// L'hook non scrive più nulla dopo la sua riga: una lettura che finisce (EOF o errore) prima della
 	// decisione vuol dire che il processo dell'hook è morto, cioè l'utente ha annullato il prompt nel

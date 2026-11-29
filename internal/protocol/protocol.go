@@ -19,7 +19,7 @@ import (
 const Version = 1
 
 // SchemaVersion è la versione degli schemi JSON che questo codice implementa (§1.19).
-const SchemaVersion = "0.11.0"
+const SchemaVersion = "0.12.0"
 
 // HeaderSchema dichiara al backend la versione degli schemi, su POST /v1/register e sull'upgrade
 // di GET /v1 (§1.15, ADR 0418 D5). Il backend decide da QUESTO header, chiamata per chiamata, se la
@@ -179,10 +179,30 @@ type HostConfig struct {
 	// nella pagina Server; assente = acceso. Un manifest con security ignora questo interruttore, mai
 	// il file locale dell'host.
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
+	// CodexHookWaitSeconds, dalla 0.12.0 (ADR 0410 A5, spec §1.11, §1.23): quanti secondi l'hook
+	// PermissionRequest di Codex aspetta la decisione dalla card prima di uscire senza decisione e
+	// lasciare il prompt al terminale; 10..600, assente = 60 (decisione BOSS 2026-11-29). Non riguarda
+	// Claude Code, che tiene la finestra adattiva di §2.12.
+	CodexHookWaitSeconds *int `json:"codexHookWaitSeconds,omitempty"`
 }
+
+// Limiti e default di codexHookWaitSeconds (objects/host-config.json 0.12.0).
+const (
+	MinCodexHookWaitSeconds     = 10
+	MaxCodexHookWaitSeconds     = 600
+	DefaultCodexHookWaitSeconds = 60
+)
 
 // AutoUpdateOn legge l'interruttore del backend: assente vale acceso.
 func (c HostConfig) AutoUpdateOn() bool { return c.AutoUpdate == nil || *c.AutoUpdate }
+
+// CodexHookWait è l'attesa dell'hook di Codex: assente vale 60 secondi (§1.11).
+func (c HostConfig) CodexHookWait() time.Duration {
+	if c.CodexHookWaitSeconds == nil {
+		return DefaultCodexHookWaitSeconds * time.Second
+	}
+	return time.Duration(*c.CodexHookWaitSeconds) * time.Second
+}
 
 // Validate controlla i vincoli di objects/host-config.json.
 func (c HostConfig) Validate() error {
@@ -207,6 +227,9 @@ func (c HostConfig) Validate() error {
 	}
 	if c.MaxChannels < 1 {
 		return invalid("maxChannels deve essere almeno 1")
+	}
+	if w := c.CodexHookWaitSeconds; w != nil && (*w < MinCodexHookWaitSeconds || *w > MaxCodexHookWaitSeconds) {
+		return invalid("codexHookWaitSeconds fuori intervallo (%d..%d)", MinCodexHookWaitSeconds, MaxCodexHookWaitSeconds)
 	}
 	return nil
 }

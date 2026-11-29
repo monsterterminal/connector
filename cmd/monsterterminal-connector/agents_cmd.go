@@ -35,19 +35,20 @@ func tmuxPaneSession(pane string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// cmdHook è il comando che Claude Code esegue a ogni evento (spec §1.21). Non scrive mai sullo standard
-// output, non fallisce mai: fuori da tmux, senza connettore attivo o con un evento ignoto non fa nulla.
-// ctx finisce col SIGTERM che Claude Code manda all'hook di permesso in attesa quando l'utente annulla
-// il prompt con Esc (§2.14): l'hook chiude la connessione ed esce senza decisione.
-func (a app) cmdHook(ctx context.Context, event, stateDir string) {
+// cmdHook è il comando che Claude Code (spec §1.21) o Codex (§1.23, `-agent codex`) esegue a ogni
+// evento. Non scrive mai sullo standard output, non fallisce mai: fuori da tmux, senza connettore
+// attivo, con un evento o un agente ignoto non fa nulla. ctx finisce col SIGTERM che Claude Code manda
+// all'hook di permesso in attesa quando l'utente annulla il prompt con Esc (§2.14): l'hook chiude la
+// connessione ed esce senza decisione. Codex invece uccide il gruppo di processi: l'EOF arriva da sé.
+func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) {
 	known := false
-	for _, e := range agents.HookEvents {
+	for _, e := range hookEventsOf(agent) {
 		if e == event {
 			known = true
 		}
 	}
 	pane := a.getenv("TMUX_PANE")
-	// L'input va letto comunque: Claude Code lo scrive e si aspetta che venga consumato.
+	// L'input va letto comunque: l'agente lo scrive e si aspetta che venga consumato.
 	raw, _ := io.ReadAll(io.LimitReader(a.stdin, 1<<20))
 	if !known || pane == "" {
 		return
@@ -64,6 +65,9 @@ func (a app) cmdHook(ctx context.Context, event, stateDir string) {
 		return
 	}
 	msg := agents.HookMessage{Event: event, Session: session, NotificationType: in.NotificationType}
+	if agent != protocol.AgentClaude {
+		msg.Agent = agent // vuoto = Claude Code: la riga resta quella di sempre
+	}
 	if len(in.SessionID) <= 128 {
 		msg.ClaudeSession = in.SessionID
 	}
@@ -71,22 +75,26 @@ func (a app) cmdHook(ctx context.Context, event, stateDir string) {
 		_ = agents.Send(hookSocket(stateDir), msg, time.Second)
 		return
 	}
-	// Hook di permesso (§1.21 «Hook di permesso», §2.12): porta al connettore lo strumento e il suo
-	// input e aspetta la decisione dalla card per la finestra adattiva. Il prompt nel terminale
-	// compare comunque in parallelo: chi risponde prima vince.
+	// Hook di permesso (§1.21 «Hook di permesso», §2.12; §1.23 per Codex): porta al connettore lo
+	// strumento e il suo input e aspetta la decisione dalla card: per Claude Code la finestra adattiva,
+	// col prompt nel terminale in parallelo (chi risponde prima vince); per Codex l'attesa configurata,
+	// perché finché l'hook vive la TUI non mostra il prompt.
 	if in.ToolName == "" {
 		return
 	}
 	msg.Action = in.ToolName
-	if in.ToolName == toolAskUserQuestion {
-		// Fetta 3b (§2.14): le domande dell'agente arrivano come PermissionRequest di AskUserQuestion.
+	if agent == protocol.AgentClaude && in.ToolName == toolAskUserQuestion {
+		// Fetta 3b (§2.14): le domande di Claude Code arrivano come PermissionRequest di AskUserQuestion.
+		// Solo Claude Code: Codex non ha lo strumento, e un `updatedInput` nella decisione lo farebbe
+		// fallire chiuso (hooks/src/schema.rs, PermissionRequestDecisionWire).
 		msg.Kind = protocol.KindQuestion
 		msg.Questions = askQuestions(in.ToolInput)
 		msg.Detail, msg.DetailTruncated = protocol.TruncateDetail(questionDetail(msg.Questions))
 	} else {
 		msg.Detail, msg.DetailTruncated = protocol.TruncateDetail(permissionDetail(in.ToolInput))
 	}
-	d, err := agents.Ask(ctx, hookSocket(stateDir), msg, time.Second, time.Duration(agents.PermissionHookTimeoutSeconds)*time.Second)
+	wait := time.Duration(agents.HookTimeoutFor(agent, "PermissionRequest")) * time.Second
+	d, err := agents.Ask(ctx, hookSocket(stateDir), msg, time.Second, wait)
 	if err != nil || d.Behavior == "" {
 		return
 	}
@@ -99,10 +107,10 @@ func (a app) cmdHook(ctx context.Context, event, stateDir string) {
 	if decision == nil {
 		return
 	}
-	out := map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName": "PermissionRequest",
-		"decision":      decision,
-	}}
+	// La riga nella forma documentata da entrambi gli agenti (Claude Code §1.21; Codex 0.172.0
+	// hooks/src/schema.rs): hookEventName poi decision, in quest'ordine, così il test la confronta
+	// byte per byte.
+	out := hookOutput{Output: hookSpecificOutput{HookEventName: "PermissionRequest", Decision: decision}}
 	enc, err := json.Marshal(out)
 	if err != nil {
 		return
@@ -110,8 +118,38 @@ func (a app) cmdHook(ctx context.Context, event, stateDir string) {
 	fmt.Fprintln(a.stdout, string(enc))
 }
 
+// hookOutput è lo standard output dell'hook di permesso: {"hookSpecificOutput":{"hookEventName":
+// "PermissionRequest","decision":{…}}}.
+type hookOutput struct {
+	Output hookSpecificOutput `json:"hookSpecificOutput"`
+}
+
+type hookSpecificOutput struct {
+	HookEventName string         `json:"hookEventName"`
+	Decision      map[string]any `json:"decision"`
+}
+
 // toolAskUserQuestion è lo strumento con cui Claude Code fa le domande (banco del 2026-10-19, §2.14).
 const toolAskUserQuestion = "AskUserQuestion"
+
+// hookEventsOf sono gli eventi che il comando hook accetta per l'agente; nessuno per un agente ignoto.
+func hookEventsOf(agent string) []string {
+	switch agent {
+	case protocol.AgentClaude:
+		return agents.HookEvents
+	case protocol.AgentCodex:
+		return agents.CodexHookEvents
+	}
+	return nil
+}
+
+// agentLabel è il nome dell'agente nei messaggi di hooks install.
+func agentLabel(agent string) string {
+	if agent == protocol.AgentCodex {
+		return "Codex"
+	}
+	return "Claude Code"
+}
 
 // askQuestions decodifica tool_input.questions di AskUserQuestion nella forma di Claude Code
 // (question, header facoltativo, options[]{label, description}, multiSelect); i campi in più
@@ -197,13 +235,18 @@ func permissionDecision(d agents.Decision) map[string]any {
 	return out
 }
 
-// cmdHooks installa o toglie gli hook di Claude Code, con la domanda di consenso (spec §1.21).
-func (a app) cmdHooks(action, stateDir string, yes bool) error {
+// cmdHooks installa o toglie gli hook di Claude Code (spec §1.21) o di Codex (`-agent codex`, §1.23),
+// con la domanda di consenso.
+func (a app) cmdHooks(action, stateDir string, yes bool, agent string) error {
 	home, err := a.home()
 	if err != nil {
 		return err
 	}
-	path := agents.SettingsPath(home)
+	path, ok := agents.HooksPathFor(agent, home, a.getenv("CODEX_HOME"))
+	if !ok {
+		return fmt.Errorf("hooks: agente %q sconosciuto (claude-code oppure codex)", agent)
+	}
+	label := agentLabel(agent)
 	switch action {
 	case "remove":
 		changed, backup, err := agents.Remove(path, a.now())
@@ -220,16 +263,16 @@ func (a app) cmdHooks(action, stateDir string, yes bool) error {
 	default:
 		return fmt.Errorf("hooks: azione %q sconosciuta (install o remove)", action)
 	}
-	if _, ok := agents.FindClaude(home); !ok {
-		fmt.Fprintln(a.stdout, "Claude Code non trovato su questo host: nessun hook installato.")
+	if !a.agentFound(home, agent) {
+		fmt.Fprintf(a.stdout, "%s non trovato su questo host: nessun hook installato.\n", label)
 		return nil
 	}
-	if agents.Installed(path) {
-		fmt.Fprintln(a.stdout, "Le notifiche di Claude Code sono già attive.")
+	if agents.InstalledFor(agent, path) {
+		fmt.Fprintf(a.stdout, "Le notifiche di %s sono già attive.\n", label)
 		return nil
 	}
 	if !yes {
-		fmt.Fprint(a.stdout, "Ho trovato Claude Code: attivo le notifiche? [S/n] ")
+		fmt.Fprintf(a.stdout, "Ho trovato %s: attivo le notifiche? [S/n] ", label)
 		line, err := bufio.NewReader(a.stdin).ReadString('\n')
 		if err != nil && line == "" {
 			fmt.Fprintln(a.stdout)
@@ -253,16 +296,60 @@ func (a app) cmdHooks(action, stateDir string, yes bool) error {
 	if err != nil {
 		return err
 	}
-	_, backup, err := agents.Install(path, bin, abs, a.now())
+	_, backup, err := agents.InstallFor(agent, path, bin, abs, a.now())
 	if err != nil {
 		return err
 	}
-	msg := fmt.Sprintf("Notifiche di Claude Code attivate: hook aggiunti in %s.", path)
+	msg := fmt.Sprintf("Notifiche di %s attivate: hook aggiunti in %s.", label, path)
 	if backup != "" {
 		msg += fmt.Sprintf(" Copia di prima: %s.", backup)
 	}
 	fmt.Fprintln(a.stdout, msg)
+	if agent == protocol.AgentCodex {
+		// §1.23 «Fiducia agli hook» (decisione BOSS 2026-11-29): finché la persona non li approva, Codex
+		// ignora hooks.json e la card non riceve nulla; il connettore non può darla al posto suo.
+		fmt.Fprintln(a.stdout, "Codex esegue gli hook solo dopo che li hai approvati: nella TUI digita /hooks e dai fiducia a quelli di monsterterminal-connector. L'attesa della risposta dalla card è di 60 secondi (regolabile nel pannello del server); poi la domanda torna al terminale.")
+	}
 	return nil
+}
+
+// agentFound dice se l'agente è installato sull'host: Claude Code nei suoi percorsi noti, Codex nel PATH,
+// nelle cartelle del profilo (path-add della ricetta) e nei percorsi noti.
+func (a app) agentFound(home, agent string) bool {
+	if agent == protocol.AgentClaude {
+		_, ok := agents.FindClaude(home)
+		return ok
+	}
+	_, ok := a.lookup(home, "codex")
+	return ok
+}
+
+// adapterFor è hello.agents[].adapter (0.12.0, §1.23, ADR 0410 A5) per gli agenti con hook: hooks se i
+// nostri hook sono nel file dell'agente, altrimenti generic. OpenCode lo decide l'adattatore local-api
+// (agentsWithAdapter).
+func (a app) adapterFor(home, agent string) string {
+	switch agent {
+	case protocol.AgentClaude, protocol.AgentCodex:
+		if path, ok := agents.HooksPathFor(agent, home, a.getenv("CODEX_HOME")); ok && agents.InstalledFor(agent, path) {
+			return protocol.AdapterHooks
+		}
+	}
+	return protocol.AdapterGeneric
+}
+
+// agentsWithAdapter sono gli agenti rilevati con il loro adattatore, per hello: OpenCode porta
+// local-api se il suo servizio risponde (§1.24), altrimenti generic.
+func (a app) agentsWithAdapter(home string, oc *opencode.Adapter) []protocol.Agent {
+	found := a.detect(home)
+	out := make([]protocol.Agent, 0, len(found))
+	for _, ag := range found {
+		ag.Adapter = a.adapterFor(home, ag.Agent)
+		if ag.Agent == protocol.AgentOpenCode && oc != nil {
+			ag.Adapter = oc.AdapterKind()
+		}
+		out = append(out, ag)
+	}
+	return out
 }
 
 // startAgents avvia, per run, il socket degli hook, il timer di inattività, il gestore delle
@@ -286,50 +373,26 @@ func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journ
 	return th, rq, oc
 }
 
-// capabilities dichiarate in hello (§1.6): `hooks` se almeno un adattatore sa consegnare le
-// richieste alla card — gli hook di Claude Code installati o il servizio di OpenCode raggiungibile
-// (local-api, ADR 0410 A5); `auto-update` sempre, dalla v0.7.0 (ADR 0438): il connettore sa chiedere
-// e preparare un aggiornamento. Che poi lo applichi lo dicono gli interruttori (autoUpdateEnabled in
-// hello e l'interruttore del backend), non la capacità. `catalog-install` dalla v0.8.0 (ADR 0410 A4,
-// §1.11): solo con catalog_install=yes nel file dell'host.
+// capabilities dichiarate in hello (§1.6): `hooks` se almeno un adattatore sa consegnare le richieste
+// alla card — gli hook di Claude Code o di Codex installati (§1.23) o il servizio di OpenCode
+// raggiungibile (local-api, §1.24); `auto-update` sempre, dalla v0.7.0 (ADR 0438): il connettore sa
+// chiedere e preparare un aggiornamento. Che poi lo applichi lo dicono gli interruttori
+// (autoUpdateEnabled in hello e l'interruttore del backend), non la capacità. `catalog-install` dalla
+// v0.8.0 (ADR 0410 A4, §1.11): solo con catalog_install=yes nel file dell'host.
 func (a app) capabilities(catalogInstall, localAPI bool) []string {
 	caps := []string{}
-	if a.claudeHooks() || localAPI {
+	if localAPI {
 		caps = append(caps, "hooks")
+	} else if home, err := a.home(); err == nil {
+		for _, agent := range agents.HookAgents {
+			if a.adapterFor(home, agent) == protocol.AdapterHooks {
+				caps = append(caps, "hooks")
+				break
+			}
+		}
 	}
 	if catalogInstall {
 		caps = append(caps, protocol.CapabilityCatalogInstall)
 	}
 	return append(caps, "auto-update")
-}
-
-// claudeHooks dice se gli hook di Claude Code del connettore sono installati.
-func (a app) claudeHooks() bool {
-	home, err := a.home()
-	return err == nil && agents.Installed(agents.SettingsPath(home))
-}
-
-// adapterFor completa hello.agents[] con l'adattatore di ogni agente (schemi 0.12.0, ADR 0410 A5):
-// Claude Code hooks se installati, OpenCode local-api se il servizio risponde, altrimenti generic.
-// (Codex: il suo adattatore hooks arriva col lotto L1.)
-func (a app) adapterFor(list []protocol.Agent, oc *opencode.Adapter) []protocol.Agent {
-	out := make([]protocol.Agent, 0, len(list))
-	for _, ag := range list {
-		switch ag.Agent {
-		case protocol.AgentClaude:
-			ag.Adapter = protocol.AdapterGeneric
-			if a.claudeHooks() {
-				ag.Adapter = protocol.AdapterHooks
-			}
-		case protocol.AgentOpenCode:
-			ag.Adapter = protocol.AdapterGeneric
-			if oc != nil {
-				ag.Adapter = oc.AdapterKind()
-			}
-		default:
-			ag.Adapter = protocol.AdapterGeneric
-		}
-		out = append(out, ag)
-	}
-	return out
 }

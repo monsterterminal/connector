@@ -164,9 +164,10 @@ func hasRequire(r Recipe, name string) bool {
 
 // TestRicetteDelRepositoryAdattatoreCoerente: decisione 7 del piano di Fase 3 — Claude Code `hooks`
 // con `monsterterminal-connector hooks install -yes` come ultimo passo (la conferma dell'owner vale come
-// consenso); Codex `generic` finché la Fase 2 non porta l'adattatore; OpenCode `generic` nella versione
-// 1 (Fase 3) e `local-api` dalla versione 2 (Fase 2, ADR 0410 A5, §1.24), mai un passo hook;
-// adapter.id = agent.
+// consenso); adapter.id = agent. Codex e OpenCode: `generic` nella versione 1 (Fase 3), e dalla
+// versione 2 (Fase 2, piano del 2026-11-29 decisione 7, ADR 0410 A4 punto 14 e A5) Codex `hooks` con
+// ultimo passo `hooks install -agent codex -yes` (spec §1.23 punto 1), OpenCode `local-api` senza
+// passo hook (§1.24). Le ricette di versione 2 le scrive il lotto L4: il test le aspetta.
 func TestRicetteDelRepositoryAdattatoreCoerente(t *testing.T) {
 	seen := map[string]bool{}
 	for _, rr := range loadRepoRecipes(t) {
@@ -175,7 +176,10 @@ func TestRicetteDelRepositoryAdattatoreCoerente(t *testing.T) {
 			t.Errorf("%s: adapter.id %q diverso da agent %q", rr.path, rr.r.Adapter.ID, rr.r.Agent)
 		}
 		last := rr.r.Steps[len(rr.r.Steps)-1].Run
-		hooksStep := strings.Join(last, " ") == "/usr/local/bin/monsterterminal-connector hooks install -yes"
+		lastStep := strings.Join(last, " ")
+		hooksStep := lastStep == "/usr/local/bin/monsterterminal-connector hooks install -yes"
+		codexHooksStep := lastStep == "/usr/local/bin/monsterterminal-connector hooks install -agent codex -yes"
+		fase2 := rr.r.RecipeVersion >= 2
 		switch rr.r.Agent {
 		case "claude-code":
 			if rr.r.Adapter.Kind != "hooks" {
@@ -185,22 +189,26 @@ func TestRicetteDelRepositoryAdattatoreCoerente(t *testing.T) {
 				t.Errorf("%s: l'ultimo passo di Claude Code deve essere hooks install -yes, trovato %q", rr.path, last)
 			}
 		case "codex":
-			if rr.r.Adapter.Kind != "generic" {
-				t.Errorf("%s: %s vuole adapter.kind generic in Fase 3, trovato %q", rr.path, rr.r.Agent, rr.r.Adapter.Kind)
-			}
-			if hooksStep {
-				t.Errorf("%s: %s non installa hook in Fase 3", rr.path, rr.r.Agent)
+			switch {
+			case fase2 && rr.r.Adapter.Kind != "hooks":
+				t.Errorf("%s: Codex dalla versione 2 vuole adapter.kind hooks (§1.23), trovato %q", rr.path, rr.r.Adapter.Kind)
+			case fase2 && !codexHooksStep:
+				t.Errorf("%s: l'ultimo passo di Codex dalla versione 2 deve essere hooks install -agent codex -yes, trovato %q", rr.path, last)
+			case !fase2 && rr.r.Adapter.Kind != "generic":
+				t.Errorf("%s: Codex nella versione 1 vuole adapter.kind generic (Fase 3), trovato %q", rr.path, rr.r.Adapter.Kind)
+			case !fase2 && (hooksStep || codexHooksStep):
+				t.Errorf("%s: Codex nella versione 1 non installa hook", rr.path)
 			}
 		case "opencode":
-			want := "local-api"
-			if rr.r.RecipeVersion < 2 {
-				want = "generic"
+			want := "generic"
+			if fase2 {
+				want = "local-api"
 			}
 			if rr.r.Adapter.Kind != want {
-				t.Errorf("%s: opencode versione %d vuole adapter.kind %s, trovato %q", rr.path, rr.r.RecipeVersion, want, rr.r.Adapter.Kind)
+				t.Errorf("%s: OpenCode nella versione %d vuole adapter.kind %s, trovato %q", rr.path, rr.r.RecipeVersion, want, rr.r.Adapter.Kind)
 			}
-			if hooksStep {
-				t.Errorf("%s: opencode non installa hook: l'adattatore è l'API locale", rr.path)
+			if hooksStep || codexHooksStep {
+				t.Errorf("%s: OpenCode non installa hook (adattatore local-api, §1.24)", rr.path)
 			}
 		default:
 			t.Errorf("%s: agente %q fuori dai tre della Fase 3", rr.path, rr.r.Agent)

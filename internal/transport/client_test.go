@@ -320,8 +320,8 @@ func TestAbbonamentoMancanteAttendeERiaggancia(t *testing.T) {
 	s.AllowBilling()
 	waitWelcome(t, r)
 	for i, v := range s.DeclaredSchemas() {
-		if v != "0.11.0" {
-			t.Fatalf("upgrade %d senza X-MonsterTerminal-Schema 0.7.0: %q", i, v)
+		if v != protocol.SchemaVersion {
+			t.Fatalf("upgrade %d senza X-MonsterTerminal-Schema %s: %q", i, protocol.SchemaVersion, v)
 		}
 	}
 }
