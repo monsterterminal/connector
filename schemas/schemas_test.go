@@ -27,7 +27,7 @@ import (
 // (2026-11-26, ADR 0410 A4: catalogo di ricette firmate; expiresAt, source e passo fetch nella ricetta,
 // motivi chiusi di catalog.install.result). Ogni test gira su ognuna.
 var versions = []string{"0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0",
-	"0.11.0"}
+	"0.11.0", "0.12.0"}
 
 func baseID(version string) string {
 	return "https://monsterterminal.com/schemas/connector/" + version + "/"
@@ -143,6 +143,19 @@ var wantMessages = map[string]map[string][]string{
 	},
 	// 0.11.0 (2026-11-26, ADR 0410 A4): nessun messaggio nuovo; cambiano la ricetta e l'esito del catalogo.
 	"0.11.0": {
+		"connector-to-backend": {"catalog.install.progress", "catalog.install.result", "error",
+			"event", "file.cancel.result", "file.put.result", "hello", "request.closed", "request.context",
+			"request.respond.result", "session.buffer.result", "session.capture.result", "session.closed",
+			"session.interrupt.result", "session.kill.result", "session.opened", "session.refresh.result",
+			"session.rename.result", "session.zoom.result", "sessions.list.result", "update.check", "update.result"},
+		"backend-to-connector": {"catalog.install", "config.update", "error", "events.ack", "file.cancel",
+			"file.put", "request.respond", "session.buffer", "session.capture", "session.close", "session.config",
+			"session.interrupt", "session.kill", "session.open", "session.refresh", "session.rename", "session.resize",
+			"session.zoom", "sessions.list", "update.available", "update.none", "welcome"},
+	},
+	// 0.12.0 (2026-11-29, ADR 0410 A5, Fase 2): nessun messaggio nuovo; hello.agents[].adapter e
+	// host-config.codexHookWaitSeconds, entrambi opzionali.
+	"0.12.0": {
 		"connector-to-backend": {"catalog.install.progress", "catalog.install.result", "error",
 			"event", "file.cancel.result", "file.put.result", "hello", "request.closed", "request.context",
 			"request.respond.result", "session.buffer.result", "session.capture.result", "session.closed",
@@ -1173,5 +1186,86 @@ func TestMotiviDelCatalogoChiusi(t *testing.T) {
 	}
 	if _, free := reason["type"]; free {
 		t.Error("reason non deve restare una stringa libera accanto all'enum")
+	}
+}
+
+// TestZeroDodiciEstendeZeroUndici: la 0.12.0 (2026-11-29, ADR 0410 A5, Fase 2 «Codex e OpenCode») non toglie
+// nulla alla 0.11.0 e aggiunge SOLO due campi opzionali, fuori dai messaggi delle richieste (che restano il
+// contratto della Fase 1, intatto): `adapter` negli elementi di `hello.body.agents` (enum hooks | local-api
+// | generic: come il connettore consegna le richieste di quell'agente) e `codexHookWaitSeconds` in
+// objects/host-config.json (10..600, default 60: l'attesa dell'hook PermissionRequest di Codex, decisione
+// BOSS 2026-11-29). Ogni altro file è identico alla 0.11.0 salvo $id e README.
+func TestZeroDodiciEstendeZeroUndici(t *testing.T) {
+	old, cur := loadAll(t, "0.11.0"), loadAll(t, "0.12.0")
+	props := func(n map[string]any) map[string]any { p, _ := n["properties"].(map[string]any); return p }
+	same := func(a, b any) bool {
+		return string(mustJSON(t, map[string]any{"v": a})) == string(mustJSON(t, map[string]any{"v": b}))
+	}
+	hello, hostConfig := "messages/connector-to-backend/hello.json", "objects/host-config.json"
+	if len(cur) != len(old) {
+		t.Errorf("0.12.0 ha %d file, la 0.11.0 %d: nessun file nuovo atteso", len(cur), len(old))
+	}
+	for rel, o := range old {
+		c, ok := cur[rel]
+		if !ok {
+			t.Errorf("%s: sparito in 0.12.0", rel)
+			continue
+		}
+		if rel == hello || rel == hostConfig {
+			continue
+		}
+		if string(mustJSON(t, o)) != string(mustJSON(t, c)) {
+			t.Errorf("%s: 0.12.0 cambia un file che doveva restare uguale alla 0.11.0", rel)
+		}
+	}
+
+	// hello: identico salvo agents.items.properties.adapter, opzionale.
+	oh, ch := props(props(old[hello])["body"].(map[string]any)), props(props(cur[hello])["body"].(map[string]any))
+	for k, v := range oh {
+		if k == "agents" {
+			continue
+		}
+		if !same(v, ch[k]) {
+			t.Errorf("hello: campo %s cambiato", k)
+		}
+	}
+	if len(ch) != len(oh) {
+		t.Errorf("hello: nessun campo nuovo nel body atteso, trovati %d contro %d", len(ch), len(oh))
+	}
+	oItems, _ := oh["agents"].(map[string]any)["items"].(map[string]any)
+	cItems, _ := ch["agents"].(map[string]any)["items"].(map[string]any)
+	if !same(oItems["required"], cItems["required"]) || cItems["additionalProperties"] != false {
+		t.Errorf("hello.agents.items: required e additionalProperties devono restare quelli della 0.11.0")
+	}
+	op, cp := props(oItems), props(cItems)
+	if len(cp) != len(op)+1 {
+		t.Errorf("hello.agents.items: atteso il solo campo nuovo adapter, trovati %d campi contro %d", len(cp), len(op))
+	}
+	for k, v := range op {
+		if !same(v, cp[k]) {
+			t.Errorf("hello.agents.items: campo %s cambiato", k)
+		}
+	}
+	if ad, _ := cp["adapter"].(map[string]any); !same(ad["enum"], []any{"hooks", "local-api", "generic"}) {
+		t.Errorf("hello.agents.items.adapter: enum [hooks local-api generic], trovato %v", cp["adapter"])
+	}
+
+	// host-config: identico salvo codexHookWaitSeconds, opzionale, 10..600, default 60.
+	ohc, chc := old[hostConfig], cur[hostConfig]
+	if !same(ohc["required"], chc["required"]) || chc["additionalProperties"] != false {
+		t.Errorf("host-config: required e additionalProperties devono restare quelli della 0.11.0")
+	}
+	ohp, chp := props(ohc), props(chc)
+	if len(chp) != len(ohp)+1 {
+		t.Errorf("host-config: atteso il solo campo nuovo codexHookWaitSeconds, trovati %d contro %d", len(chp), len(ohp))
+	}
+	for k, v := range ohp {
+		if !same(v, chp[k]) {
+			t.Errorf("host-config: campo %s cambiato", k)
+		}
+	}
+	w, _ := chp["codexHookWaitSeconds"].(map[string]any)
+	if w["type"] != "integer" || w["minimum"] != float64(10) || w["maximum"] != float64(600) || w["default"] != float64(60) {
+		t.Errorf("host-config.codexHookWaitSeconds: integer 10..600 default 60, trovato %v", w)
 	}
 }

@@ -139,10 +139,13 @@ func validTimestamp(s string) error {
 // IsUUID dice se s è un UUID v4 in minuscolo.
 func IsUUID(s string) bool { return uuidRE.MatchString(s) }
 
-// Agent è un agente rilevato sull'host (§1.20).
+// Agent è un agente rilevato sull'host (§1.20). Adapter (dalla 0.12.0, ADR 0410 A5) dice come il
+// connettore sa consegnare le richieste di quell'agente: AdapterHooks, AdapterLocalAPI o
+// AdapterGeneric; vuoto = non dichiarato (schemi precedenti) e vale generic per chi legge.
 type Agent struct {
 	Agent   string `json:"agent"`
 	Version string `json:"version"`
+	Adapter string `json:"adapter,omitempty"`
 }
 
 // Hello è il corpo del primo messaggio del connettore (§1.4, §1.6).

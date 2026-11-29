@@ -99,7 +99,15 @@ const (
 	WaitQuestion   = "domanda"
 	WaitUnknown    = "sconosciuto"
 	AgentClaude    = "claude-code"
+	AgentCodex     = "codex"    // Fase 2 (ADR 0410 A5): hook PermissionRequest di Codex CLI
+	AgentOpenCode  = "opencode" // Fase 2 (ADR 0410 A5): servizio locale di OpenCode (local-api)
 	AgentGeneric   = "generic"
+
+	// Adattatori con cui il connettore sa consegnare le richieste di un agente: hello.agents[].adapter
+	// (schemi 0.12.0, ADR 0410 A5). Assente = AdapterGeneric.
+	AdapterHooks    = "hooks"
+	AdapterLocalAPI = "local-api"
+	AdapterGeneric  = "generic"
 )
 
 // AgentStates e WaitingFor sono gli enum dello schema, nello stesso ordine.
