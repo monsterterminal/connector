@@ -131,6 +131,7 @@ type Server struct {
 	// aggiornamento automatico (ADR 0438)
 	offer       *Offer // risposta a update.check; nil = update.none
 	autoUpdate  *bool  // autoUpdate di host-config in welcome e config.update; nil = assente
+	codexWait   *int   // codexHookWaitSeconds di host-config (0.12.0); nil = assente (60 s)
 	updateNones int
 }
 
@@ -897,8 +898,19 @@ func (s *Server) maxChannels() int {
 func (s *Server) hostConfig() protocol.HostConfig {
 	s.mu.Lock()
 	au := s.autoUpdate
+	cw := s.codexWait
 	s.mu.Unlock()
-	return protocol.HostConfig{DefaultIdleThresholdSeconds: 300, SessionIdleThresholds: map[string]int{}, MaxChannels: s.maxChannels(), AutoUpdate: au}
+	return protocol.HostConfig{DefaultIdleThresholdSeconds: 300, SessionIdleThresholds: map[string]int{}, MaxChannels: s.maxChannels(), AutoUpdate: au, CodexHookWaitSeconds: cw}
+}
+
+// SetCodexHookWait imposta codexHookWaitSeconds (0.12.0, §1.11) per i welcome futuri e lo manda subito
+// con config.update agli host collegati, anche fuori dai limiti dello schema: il banco prova così il
+// rifiuto del connettore. nil = campo assente (60 s).
+func (s *Server) SetCodexHookWait(v *int) {
+	s.mu.Lock()
+	s.codexWait = v
+	s.mu.Unlock()
+	s.pushConfig()
 }
 
 // SetAutoUpdate imposta l'interruttore del backend (ADR 0438 D6) per i welcome futuri e lo manda
@@ -906,6 +918,13 @@ func (s *Server) hostConfig() protocol.HostConfig {
 func (s *Server) SetAutoUpdate(v *bool) {
 	s.mu.Lock()
 	s.autoUpdate = v
+	s.mu.Unlock()
+	s.pushConfig()
+}
+
+// pushConfig manda la configurazione corrente con config.update a tutti gli host collegati.
+func (s *Server) pushConfig() {
+	s.mu.Lock()
 	var conns []*websocket.Conn
 	for _, h := range s.hosts {
 		if h.conn != nil {

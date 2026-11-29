@@ -62,11 +62,36 @@ func TestDecodeWelcome(t *testing.T) {
 		"giorni a registrazione spenta": strings.Replace(ok, `{"enabled":false}`, `{"enabled":false,"retentionDays":3}`, 1),
 		"campo sconosciuto in config":   strings.Replace(ok, `"maxChannels":12`, `"maxChannels":12,"x":1`, 1),
 		"hostId non uuid":               strings.Replace(ok, `"hostId":"`, `"hostId":"z`, 1),
+		// 0.12.0 (spec §1.11, ADR 0410 A5): codexHookWaitSeconds fra 10 e 600.
+		"attesa Codex sotto 10":  strings.Replace(ok, `"maxChannels":12`, `"maxChannels":12,"codexHookWaitSeconds":9`, 1),
+		"attesa Codex sopra 600": strings.Replace(ok, `"maxChannels":12`, `"maxChannels":12,"codexHookWaitSeconds":601`, 1),
+		"attesa Codex zero":      strings.Replace(ok, `"maxChannels":12`, `"maxChannels":12,"codexHookWaitSeconds":0`, 1),
 	}
 	for name, c := range bad {
 		if _, err := DecodeWelcome([]byte(c)); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: atteso ErrInvalid, ottenuto %v", name, err)
 		}
+	}
+	for _, v := range []int{10, 60, 600} {
+		w, err := DecodeWelcome([]byte(strings.Replace(ok, `"maxChannels":12`, fmt.Sprintf(`"maxChannels":12,"codexHookWaitSeconds":%d`, v), 1)))
+		if err != nil || w.Config.CodexHookWaitSeconds == nil || *w.Config.CodexHookWaitSeconds != v {
+			t.Errorf("codexHookWaitSeconds %d valido rifiutato: %v", v, err)
+		}
+	}
+}
+
+// Asse B — spec §1.11 (0.12.0, ADR 0410 A5): l'attesa dell'hook di Codex vale 60 s se il backend non la
+// manda, altrimenti il valore in secondi; Claude Code non la usa (§2.12, verificato in agents).
+func TestCodexHookWait(t *testing.T) {
+	if got := (HostConfig{}).CodexHookWait(); got != 60*time.Second {
+		t.Fatalf("default %v, atteso 60s", got)
+	}
+	v := 10
+	if got := (HostConfig{CodexHookWaitSeconds: &v}).CodexHookWait(); got != 10*time.Second {
+		t.Fatalf("10 → %v", got)
+	}
+	if MinCodexHookWaitSeconds != 10 || MaxCodexHookWaitSeconds != 600 || DefaultCodexHookWaitSeconds != 60 {
+		t.Fatal("limiti di codexHookWaitSeconds diversi da objects/host-config.json (10..600, default 60)")
 	}
 }
 
@@ -80,7 +105,7 @@ func TestCorrispondenzaConGliSchemi(t *testing.T) {
 		{"messages/backend-to-connector/welcome.json", Welcome{}},
 		{"messages/backend-to-connector/config.update.json", ConfigUpdate{}},
 		{"messages/connector-to-backend/error.json", nil}, // corpo = errorBody, verificato sotto
-		{"objects/host-config.json", HostConfig{AutoUpdate: new(bool)}},
+		{"objects/host-config.json", HostConfig{AutoUpdate: new(bool), CodexHookWaitSeconds: new(int)}},
 		{"messages/connector-to-backend/event.json", Event{Seq: 1, Kind: "x", At: "x", Data: json.RawMessage(`{}`)}},
 		{"messages/backend-to-connector/events.ack.json", EventsAck{}},
 		{"events/connector.restarted.json", ConnectorRestarted{}},
@@ -230,7 +255,7 @@ func TestCorrispondenzaConGliSchemi(t *testing.T) {
 	if defs["signature"].(map[string]any)["pattern"].(string) != signatureRE.String() {
 		t.Errorf("forma della firma: schema %v, Go %s", defs["signature"], signatureRE)
 	}
-	if Version != 1 || SchemaVersion != "0.11.0" {
+	if Version != 1 || SchemaVersion != "0.12.0" {
 		t.Errorf("versioni inattese: protocollo %d, schemi %s", Version, SchemaVersion)
 	}
 }

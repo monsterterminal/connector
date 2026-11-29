@@ -3,7 +3,9 @@
 //
 // Due sorgenti nella fetta 1: gli hook di Claude Code (adattatore con hook, ADR 0410 D2), che arrivano dal
 // comando `hook` su un socket Unix locale, e il timer di inattività per le sessioni senza adattatore
-// (livello generico, ADR 0410 D3). Gli eventi portano solo metadati: mai prompt, output o comandi.
+// (livello generico, ADR 0410 D3). Dalla Fase 2 (ADR 0410 A5, §1.23) lo stesso comando e lo stesso
+// socket servono gli hook di Codex CLI: la riga porta l'agente. Gli eventi portano solo metadati: mai
+// prompt, output o comandi.
 package agents
 
 import (
@@ -23,8 +25,13 @@ import (
 
 // HookMessage è la riga che il comando `hook` manda al connettore. Solo metadati (§1.21).
 type HookMessage struct {
-	Event            string `json:"event"`
-	Session          string `json:"session"`
+	Event   string `json:"event"`
+	Session string `json:"session"`
+	// Agent (Fase 2, §1.23): protocol.AgentClaude o protocol.AgentCodex; vuoto vale Claude Code, così
+	// una riga di un binario precedente resta leggibile.
+	Agent string `json:"agent,omitempty"`
+	// ClaudeSession è il session_id dell'agente (anche per Codex: la chiave JSON resta quella storica
+	// del socket).
 	ClaudeSession    string `json:"claudeSession,omitempty"`
 	NotificationType string `json:"notificationType,omitempty"`
 	// Solo con PermissionRequest (spec §1.21 «Hook di permesso», §2.12): lo strumento e il suo input
@@ -58,9 +65,61 @@ type PermissionHandler interface {
 	HandlePermission(m HookMessage, c net.Conn)
 }
 
-// StateFor traduce un evento di Claude Code nello stato comune (tabella di §1.21). ok=false per gli
-// eventi che non producono stati.
+// AgentID è l'agente della riga: vuoto vale Claude Code.
+func (m HookMessage) AgentID() string {
+	if m.Agent == "" {
+		return protocol.AgentClaude
+	}
+	return m.Agent
+}
+
+// HookAgents sono gli agenti serviti dal comando `hook` (adattatore con hook, ADR 0410 D2 e A5).
+var HookAgents = []string{protocol.AgentClaude, protocol.AgentCodex}
+
+// IsHookAgent dice se l'agente ha l'adattatore con hook.
+func IsHookAgent(agent string) bool {
+	for _, a := range HookAgents {
+		if a == agent {
+			return true
+		}
+	}
+	return false
+}
+
+// StateFor traduce un evento dell'agente nello stato comune (tabella di §1.21 per Claude Code, §1.23
+// per Codex). ok=false per gli eventi che non producono stati e per un agente sconosciuto.
 func StateFor(m HookMessage) (state, waitingFor string, ok bool) {
+	switch m.AgentID() {
+	case protocol.AgentClaude:
+		return stateForClaude(m)
+	case protocol.AgentCodex:
+		return stateForCodex(m)
+	}
+	return "", "", false
+}
+
+// stateForCodex: gli eventi che Codex 0.172.0 emette davvero (sorgenti al tag rust-v0.172.0,
+// `hooks/src/lib.rs`): niente Notification né StopFailure. Interrupt è il turno interrotto dalla
+// persona (`core/src/hook_runtime.rs` run_turn_interrupt_hooks): l'agente torna ad aspettare il prompt,
+// come dopo Stop. Da confermare con la registrazione della sequenza reale sul banco (piano L1, R1).
+func stateForCodex(m HookMessage) (state, waitingFor string, ok bool) {
+	switch m.Event {
+	case "UserPromptSubmit":
+		return protocol.StateWorking, "", true
+	case "PermissionRequest":
+		return protocol.StateWaiting, protocol.WaitPermission, true
+	case "PostToolUse":
+		return protocol.StateWorking, "", true
+	case "Stop", "Interrupt":
+		return protocol.StateFinished, "", true
+	case "SessionEnd":
+		return protocol.StateIdle, "", true
+	}
+	return "", "", false
+}
+
+// stateForClaude è la tabella degli eventi di Claude Code (§1.21).
+func stateForClaude(m HookMessage) (state, waitingFor string, ok bool) {
 	switch m.Event {
 	case "UserPromptSubmit":
 		return protocol.StateWorking, "", true
@@ -208,7 +267,7 @@ func (t *Tracker) HandleHook(m HookMessage) error {
 	if !ok {
 		return nil
 	}
-	_, err := t.Apply(m.Session, protocol.AgentClaude, state, protocol.SourceHook, waiting)
+	_, err := t.Apply(m.Session, m.AgentID(), state, protocol.SourceHook, waiting)
 	return err
 }
 
@@ -286,7 +345,8 @@ func (t *Tracker) serve(c net.Conn) {
 // subito nessuna decisione. Una decisione vuota = il prompt del terminale resta l'unica via.
 // Alla fine di ctx (il SIGTERM che Claude Code manda all'hook quando l'utente annulla il prompt con
 // Esc, §2.14) la connessione si chiude subito: per il connettore è il segnale che la richiesta è
-// annullata nel terminale.
+// annullata nel terminale. Codex non manda SIGTERM: uccide il gruppo di processi dell'hook
+// (`hooks/src/engine/command_runner.rs`, ProcessTreeGuard) e il connettore vede lo stesso EOF (§1.23).
 func Ask(ctx context.Context, path string, m HookMessage, connectTimeout, wait time.Duration) (Decision, error) {
 	raw, err := json.Marshal(m)
 	if err != nil {
