@@ -5,7 +5,11 @@
 package agents
 
 import (
+	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -215,5 +219,143 @@ func TestDecisioniCodexEFinestraDiClaudeIntatta(t *testing.T) {
 	}
 	if b.rq.Open() != 1 {
 		t.Fatalf("richieste aperte %d, attesa 1 (solo quella di Claude)", b.rq.Open())
+	}
+}
+
+// codexHooksFile è la forma di hooks.json che Codex 0.172.0 legge (config/src/hook_config.rs HooksFile,
+// protocol/src/hooks.rs MatcherGroup e HookHandlerConfig), chiusa sui campi: ciò che scriviamo deve
+// decodificarsi qui senza campi in più.
+type codexHooksFile struct {
+	Description *string `json:"description,omitempty"`
+	Hooks       map[string][]struct {
+		Matcher *string `json:"matcher,omitempty"`
+		Hooks   []struct {
+			Type    string `json:"type"`
+			Command string `json:"command"`
+			Timeout *int   `json:"timeout,omitempty"`
+		} `json:"hooks"`
+	} `json:"hooks"`
+}
+
+var codexEventNames = []string{"PreModelRequest", "PostModelRequest", "PreToolUse", "PermissionRequest", "PostToolUse",
+	"PreCompact", "PostCompact", "SessionStart", "SessionEnd", "UserPromptSubmit", "SubagentStart", "SubagentStop", "Stop", "Interrupt"}
+
+// §1.23 punto 1: hooks install -agent codex scrive $CODEX_HOME/hooks.json (default ~/.codex/hooks.json)
+// nella forma che Codex legge, idempotente, con copia di sicurezza, senza toccare gli hook altrui né il
+// file di Claude Code; i timeout sono coerenti con l'attesa (660 s per il permesso, 3 s dove Codex taglia).
+func TestInstallazioneDegliHookCodex(t *testing.T) {
+	home := shortDir(t)
+	if p := CodexHooksPath(home, ""); p != filepath.Join(home, ".codex", "hooks.json") {
+		t.Fatalf("percorso di default %q", p)
+	}
+	if p := CodexHooksPath(home, "/opt/codex-home"); p != "/opt/codex-home/hooks.json" {
+		t.Fatalf("percorso con CODEX_HOME %q", p)
+	}
+	if _, ok := HooksPathFor(protocol.AgentGeneric, home, ""); ok {
+		t.Fatal("generic non ha un file di hook")
+	}
+	path := CodexHooksPath(home, "")
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	bin, state := "/usr/local/bin/monsterterminal-connector", "/var/lib/monsterterminal"
+
+	changed, backup, err := InstallFor(protocol.AgentCodex, path, bin, state, now)
+	if err != nil || !changed || backup != "" {
+		t.Fatalf("prima installazione: %v %q %v", changed, backup, err)
+	}
+	if !InstalledFor(protocol.AgentCodex, path) || Installed(path) || Installed(SettingsPath(home)) {
+		t.Fatal("InstalledFor(codex) deve essere vero, Installed (Claude Code) falso")
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("permessi %o", fi.Mode().Perm())
+	}
+	raw, _ := os.ReadFile(path)
+	var f codexHooksFile
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		t.Fatalf("hooks.json non è nella forma di Codex 0.172.0: %v\n%s", err, raw)
+	}
+	if len(f.Hooks) != len(CodexHookEvents) {
+		t.Fatalf("eventi nel file %d, attesi %d", len(f.Hooks), len(CodexHookEvents))
+	}
+	for _, ev := range CodexHookEvents {
+		known := false
+		for _, n := range codexEventNames {
+			known = known || n == ev
+		}
+		if !known {
+			t.Errorf("%s non è un evento di Codex 0.172.0", ev)
+		}
+		groups := f.Hooks[ev]
+		if len(groups) != 1 || groups[0].Matcher != nil || len(groups[0].Hooks) != 1 {
+			t.Fatalf("%s: un gruppo senza matcher con un handler, trovato %+v", ev, groups)
+		}
+		h := groups[0].Hooks[0]
+		want := bin + " hook -agent codex -state-dir " + state + " " + ev
+		if h.Type != "command" || h.Command != want {
+			t.Errorf("%s: comando %q, atteso %q", ev, h.Command, want)
+		}
+		wantTimeout := 10
+		switch ev {
+		case "PermissionRequest":
+			wantTimeout = 660
+		case "SessionEnd", "Interrupt":
+			wantTimeout = 3
+		}
+		if h.Timeout == nil || *h.Timeout != wantTimeout {
+			t.Errorf("%s: timeout %v, atteso %d", ev, h.Timeout, wantTimeout)
+		}
+	}
+	if CodexPermissionHookTimeoutSeconds != 660 || HookTimeout("PermissionRequest") != PermissionHookTimeoutSeconds {
+		t.Fatal("timeout di Codex o di Claude Code cambiati")
+	}
+	if changed, backup, err := InstallFor(protocol.AgentCodex, path, bin, state, now); err != nil || changed || backup != "" {
+		t.Fatalf("seconda installazione: %v %q %v", changed, backup, err)
+	}
+
+	// File dell'utente con description e un hook suo: restano; copia di sicurezza; permessi conservati.
+	user := `{"description":"i miei hook","hooks":{"Stop":[{"hooks":[{"type":"command","command":"/home/u/fine.sh"}]}],` +
+		`"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/home/u/guardia.sh","timeout":5}]}]}}`
+	_ = os.WriteFile(path, []byte(user), 0o644)
+	_ = os.Chmod(path, 0o644)
+	changed, backup, err = InstallFor(protocol.AgentCodex, path, bin, state, now)
+	if err != nil || !changed || backup == "" {
+		t.Fatalf("installazione su file esistente: %v %q %v", changed, backup, err)
+	}
+	if b, _ := os.ReadFile(backup); string(b) != user {
+		t.Fatal("la copia di sicurezza non è il file di prima")
+	}
+	after, _ := os.ReadFile(path)
+	f = codexHooksFile{}
+	dec = json.NewDecoder(strings.NewReader(string(after)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil || f.Description == nil || *f.Description != "i miei hook" {
+		t.Fatalf("file dopo l'installazione: %v %+v", err, f.Description)
+	}
+	for _, s := range []string{"/home/u/fine.sh", "/home/u/guardia.sh", `"matcher": "Bash"`} {
+		if !strings.Contains(string(after), s) {
+			t.Errorf("perso %s", s)
+		}
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o644 {
+		t.Fatalf("permessi cambiati: %o", fi.Mode().Perm())
+	}
+	// Remove toglie solo i nostri e non tocca il file di Claude Code.
+	if changed, _, err := Remove(path, now); err != nil || !changed || InstalledFor(protocol.AgentCodex, path) {
+		t.Fatalf("rimozione: %v %v", changed, err)
+	}
+	after, _ = os.ReadFile(path)
+	if strings.Contains(string(after), "monsterterminal-connector") || !strings.Contains(string(after), "/home/u/fine.sh") {
+		t.Fatalf("rimozione sbagliata: %s", after)
+	}
+	if _, err := os.Stat(SettingsPath(home)); !os.IsNotExist(err) {
+		t.Fatal("il file di Claude Code è stato creato")
+	}
+	// Agente senza adattatore con hook: errore, nessun file.
+	if _, _, err := InstallFor(protocol.AgentGeneric, filepath.Join(home, "x.json"), bin, state, now); err == nil {
+		t.Fatal("InstallFor(generic) deve fallire")
+	}
+	if _, err := HookCommandFor(protocol.AgentCodex, "/usr/local/bin/mt c", state, "Stop"); err == nil {
+		t.Fatal("percorso con spazio accettato")
 	}
 }
