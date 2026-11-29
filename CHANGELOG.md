@@ -37,6 +37,27 @@ popolato.
   cartella, niente symlink che escono, tetto di 1 GiB). Le cartelle relative si intendono dalla home
   dell'utente del connettore.
 - `mt-fakeserver`: comando `catalog.install` e progresso, esiti ed eventi del catalogo nello status-file.
+- **Schemi 0.12.0** (ADR 0410 A5, Fase 2): `hello.agents[].adapter` (`hooks` | `local-api` | `generic`) e
+  `config.update.codexHookWaitSeconds`; i messaggi delle richieste e i loro enum non cambiano.
+- **Adattatore local-api di OpenCode** (spec §1.24, ADR 0410 A5; `internal/agents/opencode`). Dal 2.x
+  ogni client di OpenCode, TUI compresa, parla col servizio locale registrato in
+  `~/.local/state/opencode/service.json` (0600, `url`, `pid`, `password`, Basic `opencode:<password>`):
+  il connettore lo legge, lo sonda (`/api/info` con lo stesso pid), ascolta `permission.asked` e
+  `permission.replied` sul flusso SSE `/api/event` e, dopo ogni ricollegamento (nessun replay), rilegge
+  le pendenti per ogni cartella dei pane tmux con `opencode` in primo piano. La sessione OpenCode si
+  abbina alla sessione tmux per cartella (`GET /api/session/:id` → `data.location.directory` contro
+  `pane_current_path`, link simbolici risolti; con un solo pane opencode l'abbinamento è diretto; con
+  ambiguità la richiesta resta al terminale). `request.context` con `agent: opencode`, `action` =
+  l'azione di OpenCode, `detail` = le risorse una per riga (senza risorse, i metadati compatti), deadline
+  = finestra adattiva; `agent.state` attende-input/permesso con `source: hook`. Risposte: approva →
+  `once`, nega → `reject` «Negato dalla card di MonsterTerminal.», testo → `reject` col testo; `always`
+  non è una risposta della card. Reply 204 → `consegnata`, 404 → `superata`, altro → `non-supportata`
+  (la richiesta resta aperta). `permission.replied` dal terminale chiude senza messaggio (solo il nuovo
+  `agent.state`). Senza servizio (standalone, `--server`, file assente, pid morto, url non locale)
+  l'adattatore resta spento e OpenCode al livello generico. La password non compare mai nei log.
+  Capacità `hooks` in `hello` anche col solo servizio di OpenCode raggiungibile; `adapter: local-api`
+  per opencode. Solo il binario nativo della ricetta (`pane_current_command` = `opencode`): le
+  installazioni npm (`node`/`bun`) non si abbinano.
 
 ## v0.7.1 — 2026-11-23
 

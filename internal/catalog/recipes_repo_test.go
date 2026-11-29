@@ -164,7 +164,9 @@ func hasRequire(r Recipe, name string) bool {
 
 // TestRicetteDelRepositoryAdattatoreCoerente: decisione 7 del piano di Fase 3 — Claude Code `hooks`
 // con `monsterterminal-connector hooks install -yes` come ultimo passo (la conferma dell'owner vale come
-// consenso), Codex e OpenCode `generic` finché la Fase 2 non porta l'adattatore; adapter.id = agent.
+// consenso); Codex `generic` finché la Fase 2 non porta l'adattatore; OpenCode `generic` nella versione
+// 1 (Fase 3) e `local-api` dalla versione 2 (Fase 2, ADR 0410 A5, §1.24), mai un passo hook;
+// adapter.id = agent.
 func TestRicetteDelRepositoryAdattatoreCoerente(t *testing.T) {
 	seen := map[string]bool{}
 	for _, rr := range loadRepoRecipes(t) {
@@ -182,12 +184,23 @@ func TestRicetteDelRepositoryAdattatoreCoerente(t *testing.T) {
 			if !hooksStep {
 				t.Errorf("%s: l'ultimo passo di Claude Code deve essere hooks install -yes, trovato %q", rr.path, last)
 			}
-		case "codex", "opencode":
+		case "codex":
 			if rr.r.Adapter.Kind != "generic" {
 				t.Errorf("%s: %s vuole adapter.kind generic in Fase 3, trovato %q", rr.path, rr.r.Agent, rr.r.Adapter.Kind)
 			}
 			if hooksStep {
 				t.Errorf("%s: %s non installa hook in Fase 3", rr.path, rr.r.Agent)
+			}
+		case "opencode":
+			want := "local-api"
+			if rr.r.RecipeVersion < 2 {
+				want = "generic"
+			}
+			if rr.r.Adapter.Kind != want {
+				t.Errorf("%s: opencode versione %d vuole adapter.kind %s, trovato %q", rr.path, rr.r.RecipeVersion, want, rr.r.Adapter.Kind)
+			}
+			if hooksStep {
+				t.Errorf("%s: opencode non installa hook: l'adattatore è l'API locale", rr.path)
 			}
 		default:
 			t.Errorf("%s: agente %q fuori dai tre della Fase 3", rr.path, rr.r.Agent)

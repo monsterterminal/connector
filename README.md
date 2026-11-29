@@ -16,8 +16,9 @@ anche quando il collegamento cade.
 > [Aggiornare](#aggiornare)).
 >
 > In preparazione per la v0.8.0: il **catalogo di ricette firmate** (ADR 0410 A4), cioè l'installazione
-> di Claude Code, Codex e OpenCode confermata dal pannello, e il rilevamento degli agenti in `hello`.
-> Cosa non c'è ancora: gli adattatori per agenti diversi da Claude Code (Codex CLI è il prossimo).
+> di Claude Code, Codex e OpenCode confermata dal pannello, e il rilevamento degli agenti in `hello`;
+> l'**adattatore local-api di OpenCode** (ADR 0410 A5), cioè le richieste di permesso di OpenCode lette dal
+> suo servizio locale e risposte dalla card. Cosa non c'è ancora: l'adattatore con hook di Codex CLI.
 
 ## Uso
 

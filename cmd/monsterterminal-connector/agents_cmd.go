@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/monsterterminal/connector/internal/agents"
+	"github.com/monsterterminal/connector/internal/agents/opencode"
 	"github.com/monsterterminal/connector/internal/journal"
 	"github.com/monsterterminal/connector/internal/protocol"
 )
@@ -264,9 +265,9 @@ func (a app) cmdHooks(action, stateDir string, yes bool) error {
 	return nil
 }
 
-// startAgents avvia, per run, il socket degli hook, il timer di inattività e il gestore delle
-// richieste di permesso (§2.12).
-func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journal, stateDir string) (*agents.Thresholds, *agents.Requests) {
+// startAgents avvia, per run, il socket degli hook, il timer di inattività, il gestore delle
+// richieste di permesso (§2.12) e l'adattatore local-api di OpenCode (ADR 0410 A5, §1.24).
+func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journal, stateDir string) (*agents.Thresholds, *agents.Requests, *opencode.Adapter) {
 	tr := agents.NewTracker(j, a.now, log)
 	th := agents.NewThresholds()
 	rq := agents.NewRequests(agents.RequestsConfig{Socket: a.tmuxSocket, Now: a.now, Logger: log, Probe: a.sessionProbe}, tr)
@@ -276,21 +277,59 @@ func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journ
 		}
 	}()
 	go tr.WatchIdle(ctx, agents.IdleConfig{Socket: a.tmuxSocket}, th)
-	return th, rq
+	home, _ := a.home()
+	oc := opencode.New(opencode.Config{
+		Home: home, XDGStateHome: a.getenv("XDG_STATE_HOME"), Socket: a.tmuxSocket,
+		Requests: rq, Tracker: tr, Logger: log, Now: a.now,
+	})
+	go oc.Run(ctx)
+	return th, rq, oc
 }
 
-// capabilities dichiarate in hello (§1.6): `hooks` se gli hook di Claude Code sono installati;
-// `auto-update` sempre, dalla v0.7.0 (ADR 0438): il connettore sa chiedere e preparare un
-// aggiornamento. Che poi lo applichi lo dicono gli interruttori (autoUpdateEnabled in hello e
-// l'interruttore del backend), non la capacità. `catalog-install` dalla v0.8.0 (ADR 0410 A4, §1.11):
-// solo con catalog_install=yes nel file dell'host.
-func (a app) capabilities(catalogInstall bool) []string {
+// capabilities dichiarate in hello (§1.6): `hooks` se almeno un adattatore sa consegnare le
+// richieste alla card — gli hook di Claude Code installati o il servizio di OpenCode raggiungibile
+// (local-api, ADR 0410 A5); `auto-update` sempre, dalla v0.7.0 (ADR 0438): il connettore sa chiedere
+// e preparare un aggiornamento. Che poi lo applichi lo dicono gli interruttori (autoUpdateEnabled in
+// hello e l'interruttore del backend), non la capacità. `catalog-install` dalla v0.8.0 (ADR 0410 A4,
+// §1.11): solo con catalog_install=yes nel file dell'host.
+func (a app) capabilities(catalogInstall, localAPI bool) []string {
 	caps := []string{}
-	if home, err := a.home(); err == nil && agents.Installed(agents.SettingsPath(home)) {
+	if a.claudeHooks() || localAPI {
 		caps = append(caps, "hooks")
 	}
 	if catalogInstall {
 		caps = append(caps, protocol.CapabilityCatalogInstall)
 	}
 	return append(caps, "auto-update")
+}
+
+// claudeHooks dice se gli hook di Claude Code del connettore sono installati.
+func (a app) claudeHooks() bool {
+	home, err := a.home()
+	return err == nil && agents.Installed(agents.SettingsPath(home))
+}
+
+// adapterFor completa hello.agents[] con l'adattatore di ogni agente (schemi 0.12.0, ADR 0410 A5):
+// Claude Code hooks se installati, OpenCode local-api se il servizio risponde, altrimenti generic.
+// (Codex: il suo adattatore hooks arriva col lotto L1.)
+func (a app) adapterFor(list []protocol.Agent, oc *opencode.Adapter) []protocol.Agent {
+	out := make([]protocol.Agent, 0, len(list))
+	for _, ag := range list {
+		switch ag.Agent {
+		case protocol.AgentClaude:
+			ag.Adapter = protocol.AdapterGeneric
+			if a.claudeHooks() {
+				ag.Adapter = protocol.AdapterHooks
+			}
+		case protocol.AgentOpenCode:
+			ag.Adapter = protocol.AdapterGeneric
+			if oc != nil {
+				ag.Adapter = oc.AdapterKind()
+			}
+		default:
+			ag.Adapter = protocol.AdapterGeneric
+		}
+		out = append(out, ag)
+	}
+	return out
 }

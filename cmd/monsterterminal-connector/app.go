@@ -352,7 +352,7 @@ func (a app) cmdRun(ctx context.Context, log *slog.Logger, server, tokenFile, st
 	}
 	// Stati degli agenti (spec §1.21): socket degli hook di Claude Code, timer di inattività e
 	// richieste di permesso (§2.12).
-	thresholds, requests := a.startAgents(ctx, log, j, stateDir)
+	thresholds, requests, oc := a.startAgents(ctx, log, j, stateDir)
 	// DragMeHere (ADR 0409 A1.5): i file arrivano solo in ~/dragmehere dell'utente di servizio. Senza home
 	// leggibile il ricevitore non c'è e il backend riceve TYPE_UNKNOWN.
 	var recv transport.Files
@@ -403,9 +403,9 @@ func (a app) cmdRun(ctx context.Context, log *slog.Logger, server, tokenFile, st
 			// Gli agenti si rilevano a ogni hello (§1.11): al più un tetto di --version, in parallelo.
 			return protocol.Hello{
 				ConnectorVersion: version, Protocol: protocol.Version, OS: "linux", Arch: hi.Arch,
-				RunAsUser: hi.User, RunAsRoot: hi.Root, Capabilities: a.capabilities(hc.CatalogInstall),
+				RunAsUser: hi.User, RunAsRoot: hi.Root, Capabilities: a.capabilities(hc.CatalogInstall, oc.Reachable()),
 				AutoUpdateEnabled: hc.AutoUpdate, CatalogInstallEnabled: hc.CatalogInstall,
-				Agents: a.detect(home),
+				Agents: a.adapterFor(a.detect(home), oc),
 			}
 		},
 	}
