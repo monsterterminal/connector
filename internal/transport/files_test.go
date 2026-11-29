@@ -32,8 +32,8 @@ func TestDragMeHereDalCapoAllAltro(t *testing.T) {
 	t.Cleanup(r.cancel)
 	waitHello(t, s)
 	waitWelcome(t, r)
-	if got := s.DeclaredSchemas(); len(got) == 0 || got[len(got)-1] != "0.11.0" {
-		t.Fatalf("header X-MonsterTerminal-Schema %v, atteso 0.7.0", got)
+	if got := s.DeclaredSchemas(); len(got) == 0 || got[len(got)-1] != protocol.SchemaVersion {
+		t.Fatalf("header X-MonsterTerminal-Schema %v, atteso %s", got, protocol.SchemaVersion)
 	}
 	reply := func(msgID string) protocol.Envelope {
 		t.Helper()
