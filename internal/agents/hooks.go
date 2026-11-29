@@ -15,6 +15,11 @@ import (
 // e PostToolUse dalla fetta 2, §2.12).
 var HookEvents = []string{"UserPromptSubmit", "Notification", "PermissionRequest", "PostToolUse", "Stop", "StopFailure", "SessionEnd"}
 
+// CodexHookEvents sono gli eventi di Codex CLI 0.172.0 che l'adattatore ascolta (spec §1.23 punto 5):
+// quelli che Codex emette davvero (`hooks/src/lib.rs` al tag rust-v0.172.0), più Interrupt (turno
+// interrotto); non esistono Notification né StopFailure.
+var CodexHookEvents = []string{"UserPromptSubmit", "PermissionRequest", "PostToolUse", "Stop", "Interrupt", "SessionEnd"}
+
 // hookTimeoutSeconds: il comando `hook` esce subito; il tetto protegge Claude Code se il socket non risponde.
 const hookTimeoutSeconds = 10
 
