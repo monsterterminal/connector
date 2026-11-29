@@ -1,11 +1,13 @@
 # Changelog
 
-## v0.9.0 — in preparazione (Fase 2 «Codex e OpenCode», ADR 0410 A5)
+## v0.9.0 — 2026-11-29 (Fase 2 «Codex e OpenCode», ADR 0410 A5)
 
-Non ancora rilasciata né firmata. Protocollo sempre 1; il connettore implementa gli schemi 0.12.0 e lo
-dichiara con `X-MonsterTerminal-Schema`. **Vincolo di rilascio** (decisione del Decisore 2026-11-29): `hello`
-porta `agents[].adapter`, che un backend fermo alla 0.11.0 rifiuta come `MESSAGE_INVALID`; questa versione
-si rilascia solo dopo che il backend accetta la 0.12.0 (lotto L3). Il merge su `main` non è un rilascio.
+Rilascio deciso dal Decisore il 2026-11-29 sera; firma del manifest e di `install.sh` del BOSS con
+`scripts/firma-rilascio.sh 0.9.0`. Protocollo sempre 1; il connettore implementa gli schemi 0.12.0 e lo
+dichiara con `X-MonsterTerminal-Schema`. **Vincolo di rilascio D8 soddisfatto**: `hello` porta
+`agents[].adapter`, che un backend fermo alla 0.11.0 rifiuterebbe come `MESSAGE_INVALID`; il backend di
+produzione accetta la 0.12.0 dal deploy `deploy-20261129T182234Z-de6b390` (lotto L3, PR #4992). Il merge su
+`main` non è un rilascio: lo è il tag firmato.
 
 - **Adattatore di Codex CLI** (spec §1.23; lotto L1). `hooks install -agent codex` (consenso,
   idempotente, copia di sicurezza) scrive `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) nella
