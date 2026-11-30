@@ -15,8 +15,13 @@
 //   - source coerente coi passi: npm → ref `pacchetto@versione` installato da un passo
 //     `npm install -g <ref>` e nessun fetch; release → ref è l'URL https di un passo fetch e nessun
 //     passo npm;
-//   - adapter.kind hooks → ultimo passo `monsterterminal-connector hooks install -yes` (decisione 7 del
-//     piano di Fase 3); adapter.id uguale ad agent.
+//   - adapter.kind hooks → ultimo passo `monsterterminal-connector hooks install -yes` per Claude Code
+//     (decisione 7 del piano di Fase 3) e `hooks install -agent <agent> -yes` per gli altri (Codex,
+//     spec §1.23, ADR 0410 A5); adapter.id uguale ad agent;
+//   - dalla ricetta v2 (recipeVersion ≥ 2, schemi 0.13.0, ADR 0410 A6) agentVersion e termsUrl sono
+//     obbligatori e agentVersion compare in source.ref come versione intera (non un suo prefisso): è la
+//     versione che il dialogo d'installazione mostra al cliente, e deve essere quella che si installa.
+//     Nella v1 restano facoltativi.
 //
 // Codici di uscita: 0 tutte valide, 1 almeno un errore, 2 uso sbagliato.
 package main
@@ -103,7 +108,7 @@ func Check(path string, raw []byte, now time.Time, maxDays int) []error {
 	dec.DisallowUnknownFields()
 	var r catalog.Recipe
 	if err := dec.Decode(&r); err != nil {
-		return []error{fmt.Errorf("non è una ricetta 0.11.0: %v", err)}
+		return []error{fmt.Errorf("non è una ricetta dello schema 0.13.0: %v", err)}
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return []error{errors.New("contenuto dopo l'oggetto JSON")}
@@ -151,10 +156,15 @@ func Check(path string, raw []byte, now time.Time, maxDays int) []error {
 
 	errs = append(errs, checkSource(r)...)
 
-	if r.Adapter.Kind == "hooks" {
-		last := r.Steps[max(len(r.Steps)-1, 0)]
+	errs = append(errs, checkV2(r)...)
+
+	if r.Adapter.Kind == "hooks" && len(r.Steps) > 0 {
+		last := r.Steps[len(r.Steps)-1]
 		want := []string{"/usr/local/bin/monsterterminal-connector", "hooks", "install", "-yes"}
-		if len(r.Steps) == 0 || !equalArgs(last.Run, want) {
+		if r.Agent != "claude-code" {
+			want = []string{"/usr/local/bin/monsterterminal-connector", "hooks", "install", "-agent", r.Agent, "-yes"}
+		}
+		if !equalArgs(last.Run, want) {
 			add("adapter.kind hooks: l'ultimo passo deve essere run %q", strings.Join(want, " "))
 		}
 	}
@@ -162,6 +172,33 @@ func Check(path string, raw []byte, now time.Time, maxDays int) []error {
 		add("adapter.id %q diverso da agent %q", r.Adapter.ID, r.Agent)
 	}
 	return errs
+}
+
+// checkV2: dalla ricetta v2 (ADR 0410 A6) agentVersion e termsUrl ci sono, e agentVersion è la versione
+// fissata in source.ref (delimitata: 2.1.33 non vale per un ref che dice 2.1.332). Il formato dei due
+// campi lo controlla già Validate (schema 0.13.0).
+func checkV2(r catalog.Recipe) []error {
+	if r.RecipeVersion < 2 {
+		return nil
+	}
+	var errs []error
+	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	if r.AgentVersion == "" {
+		add("ricetta v%d: agentVersion obbligatorio dalla v2 (ADR 0410 A6)", r.RecipeVersion)
+	} else if !versionInRef(r.AgentVersion, r.Source.Ref) {
+		add("agentVersion %q non compare in source.ref %q", r.AgentVersion, r.Source.Ref)
+	}
+	if r.TermsURL == "" {
+		add("ricetta v%d: termsUrl obbligatorio dalla v2 (ADR 0410 A6)", r.RecipeVersion)
+	}
+	return errs
+}
+
+// versionInRef dice se v compare in ref come versione intera: non preceduta da una cifra o da un
+// punto, non seguita da un carattere che la allungherebbe (cifra, lettera, punto, -, +).
+func versionInRef(v, ref string) bool {
+	re := regexp.MustCompile(`(^|[^0-9.])` + regexp.QuoteMeta(v) + `($|[^0-9A-Za-z.+-])`)
+	return re.MatchString(ref)
 }
 
 // checkSource verifica che source dica la verità sui passi.

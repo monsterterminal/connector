@@ -316,6 +316,7 @@ func TestRicettaUgualeAlloSchema(t *testing.T) {
 	props := rs["properties"].(map[string]any)
 	full := testRecipe()
 	full.Requires = []Require{{MinVersion: "1.0.0"}}
+	full.AgentVersion, full.TermsURL = "2.3.0", "https://example.com/terms" // facoltativi dalla 0.13.0
 	if got, want := jsonKeys(t, full), mapKeys(props); got != want {
 		t.Errorf("ricetta: codice %s, schema %s", got, want)
 	}

@@ -27,7 +27,7 @@ import (
 // (2026-11-26, ADR 0410 A4: catalogo di ricette firmate; expiresAt, source e passo fetch nella ricetta,
 // motivi chiusi di catalog.install.result). Ogni test gira su ognuna.
 var versions = []string{"0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0",
-	"0.11.0", "0.12.0"}
+	"0.11.0", "0.12.0", "0.13.0"}
 
 func baseID(version string) string {
 	return "https://monsterterminal.com/schemas/connector/" + version + "/"
@@ -156,6 +156,19 @@ var wantMessages = map[string]map[string][]string{
 	// 0.12.0 (2026-11-29, ADR 0410 A5, Fase 2): nessun messaggio nuovo; hello.agents[].adapter e
 	// host-config.codexHookWaitSeconds, entrambi opzionali.
 	"0.12.0": {
+		"connector-to-backend": {"catalog.install.progress", "catalog.install.result", "error",
+			"event", "file.cancel.result", "file.put.result", "hello", "request.closed", "request.context",
+			"request.respond.result", "session.buffer.result", "session.capture.result", "session.closed",
+			"session.interrupt.result", "session.kill.result", "session.opened", "session.refresh.result",
+			"session.rename.result", "session.zoom.result", "sessions.list.result", "update.check", "update.result"},
+		"backend-to-connector": {"catalog.install", "config.update", "error", "events.ack", "file.cancel",
+			"file.put", "request.respond", "session.buffer", "session.capture", "session.close", "session.config",
+			"session.interrupt", "session.kill", "session.open", "session.refresh", "session.rename", "session.resize",
+			"session.zoom", "sessions.list", "update.available", "update.none", "welcome"},
+	},
+	// 0.13.0 (2026-11-30, ADR 0410 A6): nessun messaggio nuovo; agentVersion e termsUrl facoltativi nella
+	// ricetta.
+	"0.13.0": {
 		"connector-to-backend": {"catalog.install.progress", "catalog.install.result", "error",
 			"event", "file.cancel.result", "file.put.result", "hello", "request.closed", "request.context",
 			"request.respond.result", "session.buffer.result", "session.capture.result", "session.closed",
@@ -1268,4 +1281,77 @@ func TestZeroDodiciEstendeZeroUndici(t *testing.T) {
 	if w["type"] != "integer" || w["minimum"] != float64(10) || w["maximum"] != float64(600) || w["default"] != float64(60) {
 		t.Errorf("host-config.codexHookWaitSeconds: integer 10..600 default 60, trovato %v", w)
 	}
+}
+
+// TestZeroTrediciEstendeZeroDodici: la 0.13.0 (2026-11-30, ADR 0410 A6, consenso del dialogo
+// d'installazione) non toglie nulla alla 0.12.0 e aggiunge SOLO due campi facoltativi a
+// objects/recipe.json: `agentVersion` (1..64, x.y.z con suffisso facoltativo: la versione dell'agente che
+// la ricetta installa, la stessa di source.ref) e `termsUrl` (9..512, solo https: le condizioni d'uso del
+// produttore). Nessun campo nuovo obbligatorio: le ricette v1 restano valide. Ogni altro file è
+// identico alla 0.12.0 salvo $id e README.
+func TestZeroTrediciEstendeZeroDodici(t *testing.T) {
+	old, cur := loadAll(t, "0.12.0"), loadAll(t, "0.13.0")
+	props := func(n map[string]any) map[string]any { p, _ := n["properties"].(map[string]any); return p }
+	same := func(a, b any) bool {
+		return string(mustJSON(t, map[string]any{"v": a})) == string(mustJSON(t, map[string]any{"v": b}))
+	}
+	recipe := "objects/recipe.json"
+	if len(cur) != len(old) {
+		t.Errorf("0.13.0 ha %d file, la 0.12.0 %d: nessun file nuovo atteso", len(cur), len(old))
+	}
+	for rel, o := range old {
+		c, ok := cur[rel]
+		if !ok {
+			t.Errorf("%s: sparito in 0.13.0", rel)
+			continue
+		}
+		if rel == recipe {
+			continue
+		}
+		if string(mustJSON(t, o)) != string(mustJSON(t, c)) {
+			t.Errorf("%s: 0.13.0 cambia un file che doveva restare uguale alla 0.12.0", rel)
+		}
+	}
+
+	or, cr := old[recipe], cur[recipe]
+	if !same(or["required"], cr["required"]) || cr["additionalProperties"] != false {
+		t.Errorf("recipe: required e additionalProperties devono restare quelli della 0.12.0")
+	}
+	op, cp := props(or), props(cr)
+	if len(cp) != len(op)+2 {
+		t.Errorf("recipe: attesi i soli campi nuovi agentVersion e termsUrl, trovati %d campi contro %d", len(cp), len(op))
+	}
+	for k, v := range op {
+		if !same(v, cp[k]) {
+			t.Errorf("recipe: campo %s cambiato", k)
+		}
+	}
+	field := func(name string) (map[string]any, *regexp.Regexp) {
+		f, _ := cp[name].(map[string]any)
+		s, _ := f["pattern"].(string)
+		return f, regexp.MustCompile(s)
+	}
+	ok := func(name string, re *regexp.Regexp, v string, want bool) {
+		if re.MatchString(v) != want {
+			t.Errorf("recipe.%s: %q accettato=%v, atteso %v", name, v, !want, want)
+		}
+	}
+	av, avRE := field("agentVersion")
+	if av["type"] != "string" || av["minLength"] != float64(1) || av["maxLength"] != float64(64) {
+		t.Errorf("recipe.agentVersion: stringa 1..64, trovato %v", av)
+	}
+	ok("agentVersion", avRE, "2.1.332", true)
+	ok("agentVersion", avRE, "0.172.0", true)
+	ok("agentVersion", avRE, "1.0.0-beta.1", true)
+	ok("agentVersion", avRE, "1.0.0+build.7", true)
+	ok("agentVersion", avRE, "v2.4.2", false)
+	ok("agentVersion", avRE, "2.4", false)
+	ok("agentVersion", avRE, "latest", false)
+	tu, tuRE := field("termsUrl")
+	if tu["type"] != "string" || tu["minLength"] != float64(9) || tu["maxLength"] != float64(512) {
+		t.Errorf("recipe.termsUrl: stringa 9..512, trovato %v", tu)
+	}
+	ok("termsUrl", tuRE, "https://www.anthropic.com/legal/consumer-terms", true)
+	ok("termsUrl", tuRE, "http://example.com/terms", false)
+	ok("termsUrl", tuRE, "javascript:alert(1)", false)
 }

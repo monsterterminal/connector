@@ -21,9 +21,12 @@ significato.
    scrive verifica il canale ufficiale del vendor **in quel momento** e lo scrive in `source`; nella
    PR dichiara canale, versione, URL, checksum e da dove viene il checksum (sezione «Da verificare dal
    BOSS prima della firma»). La CI (`ricette` in `.github/workflows/ci.yml`) valida ogni ricetta con
-   `scripts/valida-ricetta.sh`: schema 0.11.0, forma canonica, percorso coerente, scadenza entro 180
-   giorni, niente `latest` né `http://`, `source` coerente coi passi, `hooks install -yes` ultimo passo
-   dove `adapter.kind` è `hooks`.
+   `scripts/valida-ricetta.sh`: schema 0.13.0, forma canonica, percorso coerente, scadenza entro 180
+   giorni, niente `latest` né `http://`, `source` coerente coi passi, `hooks install -yes` (Claude Code)
+   o `hooks install -agent <agent> -yes` (Codex) ultimo passo dove `adapter.kind` è `hooks`; dalla
+   versione 2 della ricetta (ADR 0410 A6) `agentVersion` e `termsUrl` obbligatori, con `agentVersion`
+   uguale alla versione fissata in `source.ref`: sono la versione e il link alle condizioni d'uso del
+   produttore che il dialogo d'installazione mostra nel consenso.
 2. **Revisione** e merge della bozza (il merge **non** la rende installabile: senza `.sig` il backend
    non la importa).
 3. **Firma del BOSS, sul suo PC** (Jack, WSL), mai sul server né in CI:
@@ -93,6 +96,17 @@ versione successiva con la versione corrente dell'agente, non spostare la data.
 | `codex-amd64/1`, `codex-arm64/1` | Codex CLI | release GitHub `openai/codex` `rust-v0.172.0`, `codex-package-<target>.tar.gz` (checksum in `codex-package_SHA256SUMS`) | 0.172.0 | no |
 | `opencode-amd64/1`, `opencode-arm64/1` | OpenCode | release GitHub `anomalyco/opencode` `v2.4.2`, `opencode-linux-<arch>.tar.gz` (checksum in `SHA256SUMS`) | 2.4.2 | no |
 
+Le versioni 2 (schemi 0.13.0, connettore 0.10.0: un connettore precedente le rifiuta per i campi
+sconosciuti) installano gli stessi artefatti delle 1 e aggiungono `agentVersion` e `termsUrl`; Codex
+passa all'adattatore `hooks` con `hooks install -agent codex -yes` come ultimo passo (spec §1.23),
+OpenCode all'adattatore `local-api` (§1.24).
+
+| Ricetta | `agentVersion` | `termsUrl` | Adattatore |
+|---|---|---|---|
+| `claude-code/2` | 2.1.332 | `https://code.claude.com/docs/en/legal-and-compliance` | hooks |
+| `codex-amd64/2`, `codex-arm64/2` | 0.172.0 | `https://openai.com/policies/` | hooks (`-agent codex`) |
+| `opencode-amd64/2`, `opencode-arm64/2` | 2.4.2 | `https://github.com/anomalyco/opencode/blob/dev/LICENSE` | local-api |
+
 Nota su Claude Code: il vendor indica come «Recommended» l'installer nativo, che scarica il binario
 versionato da `downloads.claude.ai/claude-code-releases/<versione>/<piattaforma>/claude` con il
 checksum nel `manifest.json` firmato GPG. Quel binario pesa 367-384 MiB per Linux, oltre il tetto di
@@ -107,5 +121,6 @@ vendor documenta e che installa **lo stesso binario nativo** attraverso la dipen
 - `scripts/firma-ricetta.sh <recipeId> <recipeVersion> [--key PERCORSO] [--sovrascrivi]` — firma;
   `--verifica` controlla un `.sig` esistente con la chiave pubblica incorporata, senza chiave privata.
 - `internal/catalog/recipes_repo_test.go` — test di corrispondenza sulle ricette vere: schema, forma
-  canonica, `source` coerente, `adapter.kind` per agente, firma dove c'è.
+  canonica, `source` coerente, `adapter.kind` per agente, `agentVersion` e `termsUrl` nelle v2, firma
+  dove c'è.
 - Banchi: `sh scripts/valida-ricetta_test.sh`, `sh scripts/firma-ricetta_test.sh` (chiave usa e getta).

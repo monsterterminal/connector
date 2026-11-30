@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.10.0 — non datata (consenso del dialogo d'installazione, ADR 0410 A6)
+
+Protocollo sempre 1; il connettore implementa gli schemi **0.13.0** e lo dichiara con
+`X-MonsterTerminal-Schema`. **Vincolo di rilascio D8**: le ricette v2 portano due campi che un
+connettore 0.9.0 rifiuta (`DisallowUnknownFields`) e il connettore dichiara 0.13.0: il backend deve
+accettare la 0.13.0 in produzione PRIMA del tag v0.10.0.
+
+- **Schemi 0.13.0**: in `objects/recipe.json` due campi facoltativi, `agentVersion` (1..64, `x.y.z` con
+  suffisso facoltativo: la versione dell'agente che la ricetta installa, la stessa di `source.ref`) e
+  `termsUrl` (9..512, solo `https://`: le condizioni d'uso del produttore). Il dialogo d'installazione li
+  mostra nel consenso al posto del numero della ricetta e di «nella sua documentazione». Ogni altro file
+  è identico alla 0.12.0 salvo `$id` (test `TestZeroTrediciEstendeZeroDodici`). `catalog.Recipe` li
+  legge e `Validate` ne controlla il formato quando ci sono.
+- **Ricette v2** (`recipes/<id>/2.json`, firme del BOSS da fare): le cinque ricette del catalogo con gli
+  stessi artefatti delle v1 più `agentVersion` e `termsUrl`; Codex con adattatore `hooks` e ultimo passo
+  `hooks install -agent codex -yes`, OpenCode con adattatore `local-api`. Le v1 restano valide e
+  invariate.
+- **Validatore** (`scripts/valida-ricetta.sh`, `cmd/mt-valida-ricetta`): dalla ricetta v2 `agentVersion`
+  e `termsUrl` sono obbligatori e `agentVersion` deve essere la versione fissata in `source.ref` (intera,
+  non un prefisso); con `adapter.kind` `hooks` l'ultimo passo è `hooks install -yes` per Claude Code e
+  `hooks install -agent <agent> -yes` per gli altri.
+
 ## v0.9.0 — 2026-11-29 (Fase 2 «Codex e OpenCode», ADR 0410 A5)
 
 Rilascio deciso dal Decisore il 2026-11-29 sera; firma del manifest e di `install.sh` del BOSS con

@@ -255,7 +255,7 @@ func TestCorrispondenzaConGliSchemi(t *testing.T) {
 	if defs["signature"].(map[string]any)["pattern"].(string) != signatureRE.String() {
 		t.Errorf("forma della firma: schema %v, Go %s", defs["signature"], signatureRE)
 	}
-	if Version != 1 || SchemaVersion != "0.12.0" {
+	if Version != 1 || SchemaVersion != "0.13.0" {
 		t.Errorf("versioni inattese: protocollo %d, schemi %s", Version, SchemaVersion)
 	}
 }

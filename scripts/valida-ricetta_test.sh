@@ -118,7 +118,16 @@ esito arch "$(ricetta arch opencode-amd64 1 '.platforms[0].arch=["mips"]')"
 check "arch fuori enum: rifiutata" '[ "$(rc arch)" != 0 ] && out arch | grep -q "schema"'
 
 esito hooks "$(ricetta hooks opencode-amd64 1 '.adapter.kind="hooks"')"
-check "adapter hooks senza hooks install -yes in coda: rifiutata" '[ "$(rc hooks)" != 0 ] && out hooks | grep -q "hooks install -yes"'
+check "adapter hooks senza hooks install -agent <agent> -yes in coda: rifiutata" '[ "$(rc hooks)" != 0 ] && out hooks | grep -q "hooks install -agent opencode -yes"'
+
+# Dalla v2 (ADR 0410 A6, schemi 0.13.0) agentVersion e termsUrl sono obbligatori e agentVersion è la
+# versione di source.ref.
+esito v2buona "$(ricetta v2buona opencode-amd64 2 '.recipeVersion=2|.agentVersion="2.4.2"|.termsUrl="https://example.com/terms"')"
+check "v2 con agentVersion e termsUrl: accettata" '[ "$(rc v2buona)" = 0 ]'
+esito v2senza "$(ricetta v2senza opencode-amd64 2 '.recipeVersion=2')"
+check "v2 senza agentVersion né termsUrl: rifiutata" '[ "$(rc v2senza)" != 0 ] && out v2senza | grep -q "agentVersion obbligatorio" && out v2senza | grep -q "termsUrl obbligatorio"'
+esito v2altra "$(ricetta v2altra opencode-amd64 2 '.recipeVersion=2|.agentVersion="2.4.3"|.termsUrl="https://example.com/terms"')"
+check "v2 con agentVersion diversa da source.ref: rifiutata" '[ "$(rc v2altra)" != 0 ] && out v2altra | grep -q "non compare in source.ref"'
 
 esito mista "$buona" "$pretty"
 check "una buona e una brutta nella stessa chiamata: esce 1, la buona resta ok" '[ "$(rc mista)" = 1 ] && out mista | grep -q "^ok " && out mista | grep -q "forma canonica"'
