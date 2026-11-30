@@ -87,7 +87,7 @@
                   "local-api",
                   "generic"
                 ],
-                "description": "Dalla 0.13.0 (ADR 0410 A5, Fase 2): l'adattatore con cui il connettore sa consegnare le richieste di questo agente. hooks = hook di permesso installati (Claude Code, Codex); local-api = servizio locale raggiungibile (OpenCode); generic = solo il livello generico (ADR 0410 D3). Assente = generic."
+                "description": "Dalla 0.12.0 (ADR 0410 A5, Fase 2): l'adattatore con cui il connettore sa consegnare le richieste di questo agente. hooks = hook di permesso installati (Claude Code, Codex); local-api = servizio locale raggiungibile (OpenCode); generic = solo il livello generico (ADR 0410 D3). Assente = generic."
               }
             },
             "required": [

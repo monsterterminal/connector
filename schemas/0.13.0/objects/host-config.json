@@ -70,7 +70,7 @@
       "minimum": 10,
       "maximum": 600,
       "default": 60,
-      "description": "Dalla 0.13.0 (ADR 0410 A5, Fase 2): quanti secondi l'hook PermissionRequest di Codex aspetta la decisione dalla card prima di uscire senza decisione e lasciare il prompt al terminale (decisione BOSS: 60 di default, regolabile per server nel pannello dell'host). Assente = 60. Non riguarda Claude Code, che tiene la finestra adattiva di §2.12."
+      "description": "Dalla 0.12.0 (ADR 0410 A5, Fase 2): quanti secondi l'hook PermissionRequest di Codex aspetta la decisione dalla card prima di uscire senza decisione e lasciare il prompt al terminale (decisione BOSS: 60 di default, regolabile per server nel pannello dell'host). Assente = 60. Non riguarda Claude Code, che tiene la finestra adattiva di §2.12."
     }
   },
   "required": [
