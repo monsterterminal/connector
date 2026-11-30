@@ -9,7 +9,10 @@
 #   - recipes/<recipeId>/<recipeVersion>.json coerente col contenuto;
 #   - expiresAt dopo adesso e non oltre 180 giorni;
 #   - mai http://, mai «latest»; source coerente coi passi (npm → npm install -g pacchetto@versione;
-#     release → fetch dell'URL del vendor); adapter.kind hooks → ultimo passo hooks install -yes.
+#     release → fetch dell'URL del vendor); adapter.kind hooks → ultimo passo hooks install -yes
+#     (Claude Code) o hooks install -agent <agent> -yes (Codex);
+#   - dalla ricetta v2 (schemi 0.13.0, ADR 0410 A6) agentVersion e termsUrl obbligatori, agentVersion
+#     uguale alla versione fissata in source.ref.
 #
 #   valida-ricetta FILE...
 #   valida-ricetta --adesso 2026-11-26T12:00:00Z FILE...   (orologio fissato, solo prove)
@@ -27,7 +30,7 @@ die() { printf 'valida-ricetta: %s\n' "$*" >&2; exit 2; }
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--adesso) [ $# -ge 2 ] || die "--adesso vuole un istante RFC 3339"; ADESSO=$2; shift 2 ;;
-	-h | --help) sed -n '2,19p' "$0" >&2; exit 0 ;;
+	-h | --help) sed -n '2,22p' "$0" >&2; exit 0 ;;
 	--) shift; break ;;
 	-*) die "opzione sconosciuta: $1" ;;
 	*) break ;;

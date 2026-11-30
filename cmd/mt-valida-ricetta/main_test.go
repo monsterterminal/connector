@@ -170,6 +170,86 @@ func TestControlliDelCanaleNpm(t *testing.T) {
 	}
 }
 
+// v2 trasforma una ricetta buona v1 nella sua v2 (ADR 0410 A6): recipeVersion 2, agentVersion e termsUrl.
+func v2(m map[string]any, version, terms string) map[string]any {
+	m["recipeVersion"], m["agentVersion"], m["termsUrl"] = 2, version, terms
+	return m
+}
+
+// codexV2 è la forma della ricetta Codex v2: adapter hooks e ultimo passo hooks install -agent codex -yes.
+func codexV2() map[string]any {
+	conn := "/usr/local/bin/monsterterminal-connector"
+	url := "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-unknown-linux-musl.tar.gz"
+	m := buona()
+	m["recipeId"], m["agent"] = "codex-amd64", "codex"
+	m["source"] = map[string]any{"channel": "release", "ref": url}
+	m["steps"] = []any{
+		map[string]any{"fetch": map[string]any{"url": url, "sha256": strings.Repeat("ab", 32), "dest": "codex.tar.gz"}, "timeoutSeconds": 900},
+		map[string]any{"run": []any{conn, "catalog", "extract", "{work}/codex.tar.gz", ".local/codex"}, "timeoutSeconds": 300},
+		map[string]any{"run": []any{conn, "hooks", "install", "-agent", "codex", "-yes"}, "timeoutSeconds": 60},
+	}
+	m["adapter"] = map[string]any{"kind": "hooks", "id": "codex"}
+	return v2(m, "0.172.0", "https://openai.com/policies/terms-of-use/")
+}
+
+// TestRicetteV2 — [#26 asse B] ADR 0410 A6 (schemi 0.13.0): dalla ricetta v2 agentVersion e termsUrl
+// sono obbligatori e agentVersion è la versione fissata in source.ref; nella v1 restano facoltativi.
+// Con l'adattatore hooks di un agente diverso da Claude Code l'ultimo passo porta -agent (spec §1.23).
+func TestRicetteV2(t *testing.T) {
+	buone := map[string]map[string]any{
+		"release v2": v2(buona(), "2.4.2", "https://github.com/anomalyco/opencode/blob/dev/LICENSE"),
+		"npm v2":     v2(npmBuona(), "2.1.332", "https://www.anthropic.com/legal/consumer-terms"),
+		"codex v2":   codexV2(),
+		"v1 coi campi": func() map[string]any {
+			m := buona()
+			m["agentVersion"], m["termsUrl"] = "2.4.2", "https://example.com/t"
+			return m
+		}(),
+	}
+	for name, m := range buone {
+		path := "recipes/" + m["recipeId"].(string) + "/" + map[int]string{1: "1", 2: "2"}[m["recipeVersion"].(int)] + ".json"
+		if errs := Check(path, canon(t, m), adesso, MaxValidityDays); len(errs) != 0 {
+			t.Errorf("%s: %v", name, errs)
+		}
+	}
+	cases := map[string]struct {
+		m    map[string]any
+		want string
+	}{
+		"v2 senza agentVersion": {func() map[string]any {
+			m := v2(buona(), "2.4.2", "https://example.com/t")
+			delete(m, "agentVersion")
+			return m
+		}(), "agentVersion obbligatorio"},
+		"v2 senza termsUrl": {func() map[string]any {
+			m := v2(buona(), "2.4.2", "https://example.com/t")
+			delete(m, "termsUrl")
+			return m
+		}(), "termsUrl obbligatorio"},
+		"v2 versione diversa":        {v2(buona(), "2.4.3", "https://example.com/t"), "non compare in source.ref"},
+		"v2 prefisso della versione": {v2(npmBuona(), "2.1.33", "https://example.com/t"), "non compare in source.ref"},
+		"v2 termini http":            {v2(buona(), "2.4.2", "http://example.com/t"), "termsUrl"},
+		"v2 versione fuori schema":   {v2(buona(), "v2.4.2", "https://example.com/t"), "agentVersion"},
+		"codex hooks senza -agent": {func() map[string]any {
+			m := codexV2()
+			steps(m)[2].(map[string]any)["run"] = []any{"/usr/local/bin/monsterterminal-connector", "hooks", "install", "-yes"}
+			return m
+		}(), "hooks install -agent codex -yes"},
+	}
+	for name, c := range cases {
+		errs := Check("recipes/"+c.m["recipeId"].(string)+"/2.json", canon(t, c.m), adesso, MaxValidityDays)
+		found := false
+		for _, e := range errs {
+			if strings.Contains(e.Error(), c.want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: atteso un errore con %q, avuti %v", name, c.want, errs)
+		}
+	}
+}
+
 func TestComandoCodiciDiUscita(t *testing.T) {
 	dir := t.TempDir()
 	good := filepath.Join(dir, "recipes", "opencode-amd64", "1.json")
