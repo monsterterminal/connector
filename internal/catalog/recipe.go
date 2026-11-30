@@ -20,13 +20,17 @@ import (
 	"github.com/monsterterminal/connector/internal/signing"
 )
 
-// Recipe è la ricetta (objects/recipe.json, 0.11.0).
+// Recipe è la ricetta (objects/recipe.json, 0.11.0; dalla 0.13.0, ADR 0410 A6, agentVersion e
+// termsUrl facoltativi: la versione dell'agente e le condizioni d'uso del produttore che il dialogo
+// d'installazione mostra nel consenso).
 type Recipe struct {
 	RecipeID      string     `json:"recipeId"`
 	RecipeVersion int        `json:"recipeVersion"`
 	ExpiresAt     string     `json:"expiresAt"`
 	Source        Source     `json:"source"`
 	Agent         string     `json:"agent"`
+	AgentVersion  string     `json:"agentVersion,omitempty"`
+	TermsURL      string     `json:"termsUrl,omitempty"`
 	Platforms     []Platform `json:"platforms"`
 	Requires      []Require  `json:"requires"`
 	Steps         []Step     `json:"steps"`
@@ -89,6 +93,8 @@ var (
 	// DestRE è fetch.dest dello schema: un nome di file, niente barre, niente punto iniziale.
 	DestRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
 	semverRE = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$`)
+	// AgentVersionRE è agentVersion dello schema 0.13.0 (lunghezza 1..64 a parte).
+	AgentVersionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$`)
 )
 
 // Enum dello schema 0.11.0, nello stesso ordine.
@@ -176,10 +182,13 @@ func uniqueIn(vs, set []string) bool {
 // della ricetta, per i campi obbligatori che il tipo Go non distingue dallo zero (requires, run/fetch).
 func (r Recipe) Validate(raw []byte) error {
 	// auth.instructions è obbligatorio ma può essere vuoto: il tipo Go non distingue assente da "".
+	// agentVersion e termsUrl (0.13.0) sono facoltativi ma, se presenti, non vuoti: stessa ragione.
 	var keys struct {
 		Auth struct {
 			Instructions *string `json:"instructions"`
 		} `json:"auth"`
+		AgentVersion *string `json:"agentVersion"`
+		TermsURL     *string `json:"termsUrl"`
 	}
 	if err := json.Unmarshal(raw, &keys); err != nil {
 		return bad("%v", err)
@@ -205,6 +214,10 @@ func (r Recipe) Validate(raw []byte) error {
 		return bad("start vuoto")
 	case !in(r.Adapter.Kind, AdapterKinds) || !agentIDRE.MatchString(r.Adapter.ID):
 		return bad("adapter")
+	case keys.AgentVersion != nil && (len([]rune(r.AgentVersion)) > 64 || !AgentVersionRE.MatchString(r.AgentVersion)):
+		return bad("agentVersion %q", r.AgentVersion)
+	case keys.TermsURL != nil && (!strings.HasPrefix(r.TermsURL, "https://") || len([]rune(r.TermsURL)) < 9 || len([]rune(r.TermsURL)) > 512):
+		return bad("termsUrl %q", r.TermsURL)
 	}
 	if !strings.HasSuffix(r.ExpiresAt, "Z") {
 		return bad("expiresAt non è un istante UTC")

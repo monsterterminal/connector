@@ -202,6 +202,60 @@ func TestParseRecipeCampoSconosciutoEFuoriSchema(t *testing.T) {
 	}
 }
 
+// TestRicettaAgentVersionETermsURL — schemi 0.13.0, ADR 0410 A6: agentVersion e termsUrl sono
+// facoltativi; se presenti, agentVersion è x.y.z con suffisso facoltativo (1..64) e termsUrl un link
+// https (9..512). Asse A (ParseRecipe del connettore) e asse B (objects/recipe.json) danno lo stesso
+// verdetto su ogni caso.
+func TestRicettaAgentVersionETermsURL(t *testing.T) {
+	k := newKey(t)
+	v := newValidator(t)
+	cases := []struct {
+		name string
+		edit func(m map[string]any)
+		ok   bool
+	}{
+		{"assenti", func(map[string]any) {}, true},
+		{"validi", func(m map[string]any) {
+			m["agentVersion"] = "2.3.0"
+			m["termsUrl"] = "https://example.com/terms"
+		}, true},
+		{"versione pre-release", func(m map[string]any) { m["agentVersion"] = "2.3.0-beta.1" }, true},
+		{"versione con build", func(m map[string]any) { m["agentVersion"] = "2.3.0+build.7" }, true},
+		{"solo agentVersion", func(m map[string]any) { m["agentVersion"] = "0.172.0" }, true},
+		{"solo termsUrl", func(m map[string]any) { m["termsUrl"] = "https://openai.com/policies/terms-of-use/" }, true},
+		{"versione col v", func(m map[string]any) { m["agentVersion"] = "v2.3.0" }, false},
+		{"versione a due cifre", func(m map[string]any) { m["agentVersion"] = "2.3" }, false},
+		{"versione latest", func(m map[string]any) { m["agentVersion"] = "latest" }, false},
+		{"versione vuota", func(m map[string]any) { m["agentVersion"] = "" }, false},
+		{"versione oltre 64", func(m map[string]any) { m["agentVersion"] = "1.0.0-" + strings.Repeat("a", 59) }, false},
+		{"termini http", func(m map[string]any) { m["termsUrl"] = "http://example.com/terms" }, false},
+		{"termini javascript", func(m map[string]any) { m["termsUrl"] = "javascript:alert(1)" }, false},
+		{"termini vuoti", func(m map[string]any) { m["termsUrl"] = "" }, false},
+		{"termini oltre 512", func(m map[string]any) { m["termsUrl"] = "https://" + strings.Repeat("a", 505) }, false},
+	}
+	for _, c := range cases {
+		raw := canonMap(t, testRecipe(), c.edit)
+		_, err := ParseRecipe(raw, k.sign(raw), k.pub)
+		if c.ok && err != nil {
+			t.Errorf("%s: il connettore la rifiuta: %v", c.name, err)
+		}
+		if !c.ok && !errors.Is(err, ErrRecipe) {
+			t.Errorf("%s: atteso ErrRecipe, ottenuto %v", c.name, err)
+		}
+		if serr := v.validateJSON("objects/recipe.json", raw); (serr == nil) != c.ok {
+			t.Errorf("%s: lo schema dà ok=%v, atteso %v (%v)", c.name, serr == nil, c.ok, serr)
+		}
+	}
+	// I due campi passano dal tipo Go: chi decodifica la ricetta li legge.
+	raw := canonMap(t, testRecipe(), func(m map[string]any) {
+		m["agentVersion"], m["termsUrl"] = "2.3.0", "https://example.com/terms"
+	})
+	r, err := ParseRecipe(raw, k.sign(raw), k.pub)
+	if err != nil || r.AgentVersion != "2.3.0" || r.TermsURL != "https://example.com/terms" {
+		t.Errorf("agentVersion/termsUrl non letti: %+v, %v", r, err)
+	}
+}
+
 // goodEnv è un host che passa tutte le verifiche.
 func goodEnv(k keyPair) Env {
 	return Env{
