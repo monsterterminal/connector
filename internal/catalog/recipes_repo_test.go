@@ -244,3 +244,35 @@ func TestRicetteDelRepositoryFirmate(t *testing.T) {
 		}
 	}
 }
+
+// TestRicetteDelRepositoryV2 — [#26 asse B] ADR 0410 A6 (schemi 0.13.0): ogni ricetta v2 del repository
+// porta agentVersion, che è la versione fissata in source.ref (delimitata, non un prefisso), e termsUrl
+// https; l'adattatore è quello dell'agente (Claude Code e Codex hooks, OpenCode local-api). Le cinque
+// ricette del catalogo hanno tutte la loro v2. Nelle v1 i due campi restano facoltativi.
+func TestRicetteDelRepositoryV2(t *testing.T) {
+	wantKind := map[string]string{"claude-code": "hooks", "codex": "hooks", "opencode": "local-api"}
+	seen := map[string]bool{}
+	for _, rr := range loadRepoRecipes(t) {
+		if rr.r.RecipeVersion < 2 {
+			continue
+		}
+		seen[rr.r.RecipeID] = true
+		if got, want := rr.r.Adapter.Kind, wantKind[rr.r.Agent]; got != want {
+			t.Errorf("%s: adapter.kind %q, atteso %q per %s", rr.path, got, want, rr.r.Agent)
+		}
+		v := rr.r.AgentVersion
+		if v == "" {
+			t.Errorf("%s: agentVersion assente in una ricetta v2", rr.path)
+		} else if !regexp.MustCompile(`(^|[^0-9.])` + regexp.QuoteMeta(v) + `($|[^0-9A-Za-z.+-])`).MatchString(rr.r.Source.Ref) {
+			t.Errorf("%s: agentVersion %q non è la versione di source.ref %q", rr.path, v, rr.r.Source.Ref)
+		}
+		if !strings.HasPrefix(rr.r.TermsURL, "https://") {
+			t.Errorf("%s: termsUrl %q non https", rr.path, rr.r.TermsURL)
+		}
+	}
+	for _, id := range []string{"claude-code", "codex-amd64", "codex-arm64", "opencode-amd64", "opencode-arm64"} {
+		if !seen[id] {
+			t.Errorf("nessuna ricetta v2 per %s", id)
+		}
+	}
+}
