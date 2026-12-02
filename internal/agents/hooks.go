@@ -264,26 +264,98 @@ func Install(path, bin, stateDir string, now time.Time) (changed bool, backup st
 	return InstallFor(protocol.AgentClaude, path, bin, stateDir, now)
 }
 
-// InstallFor è Install per l'agente: stesso file per forma, eventi, comando e timeout dell'agente. Non
-// aggiunge chiavi di primo livello oltre a `hooks`: Codex rifiuta un `hooks.json` con altre chiavi
-// (`config/src/hook_config.rs`, deny_unknown_fields: solo `description` e `hooks`).
+// InstallFor è Install per l'agente: stesso file per forma, eventi, comando e timeout dell'agente. Per
+// Codex non aggiunge chiavi di primo livello oltre a `hooks`: Codex rifiuta un `hooks.json` con altre
+// chiavi (`config/src/hook_config.rs`, deny_unknown_fields: solo `description` e `hooks`). Per Claude
+// Code imposta anche la modalità dei permessi quando non chiede (§1.21, vedi InstallResultFor).
 func InstallFor(agent, path, bin, stateDir string, now time.Time) (changed bool, backup string, err error) {
+	r, err := InstallResultFor(agent, path, bin, stateDir, now)
+	return r.Changed, r.Backup, err
+}
+
+// InstallResult è l'esito di InstallResultFor: Changed se il file è stato scritto, Backup la copia di
+// prima (vuota se il file non c'era), ModeSet se è stata impostata la modalità dei permessi.
+type InstallResult struct {
+	Changed bool
+	Backup  string
+	ModeSet bool
+}
+
+// DefaultPermissionMode è la modalità dei permessi che hooks install scrive per Claude Code (§1.21,
+// «modalità dei permessi», 02/12/2026): chiede prima di eseguire, quindi emette PermissionRequest.
+const DefaultPermissionMode = "default"
+
+// NonAskingPermissionMode dice se la modalità dei permessi di Claude Code decide senza chiedere, e
+// quindi non emette mai l'hook PermissionRequest: auto, bypassPermissions, dontAsk (§1.21). acceptEdits,
+// plan, default e il suo alias manual chiedono ancora per i comandi.
+func NonAskingPermissionMode(mode string) bool {
+	switch mode {
+	case "auto", "bypassPermissions", "dontAsk":
+		return true
+	}
+	return false
+}
+
+// permissionsNeedMode dice se `permissions.defaultMode` va impostato: la chiave manca oppure vale una
+// modalità che non chiede. Un valore di altro tipo si lascia com'è (è dell'utente).
+func permissionsNeedMode(m map[string]any) (map[string]any, bool, error) {
+	p, ok := m["permissions"]
+	if !ok {
+		return map[string]any{}, true, nil
+	}
+	pm, ok := p.(map[string]any)
+	if !ok {
+		return nil, false, errors.New(`"permissions" nelle impostazioni non è un oggetto: non lo modifico`)
+	}
+	v, ok := pm["defaultMode"]
+	if !ok {
+		return pm, true, nil
+	}
+	s, _ := v.(string)
+	return pm, NonAskingPermissionMode(s), nil
+}
+
+// PermissionModeNeedsFix dice se hooks install cambierebbe la modalità dei permessi di Claude Code nel
+// file delle impostazioni (§1.21). Un file illeggibile non ha nulla da cambiare: lo dirà InstallFor.
+func PermissionModeNeedsFix(path string) bool {
+	m, _, err := readSettings(path)
+	if err != nil {
+		return false
+	}
+	_, need, err := permissionsNeedMode(m)
+	return err == nil && need
+}
+
+// InstallResultFor è InstallFor con l'esito completo. Solo per Claude Code (§1.21, D1 del 02/12/2026)
+// scrive anche `permissions.defaultMode = "default"` quando la chiave manca o vale auto,
+// bypassPermissions o dontAsk: in quelle modalità Claude Code non chiede e l'hook PermissionRequest non
+// parte mai, quindi nessuna richiesta arriva sulla card. Lascia acceptEdits, plan, default e manual, e
+// ogni altra chiave di `permissions`. Idempotente: se non c'è nulla da cambiare non scrive.
+func InstallResultFor(agent, path, bin, stateDir string, now time.Time) (InstallResult, error) {
 	events := hookEventsFor(agent)
 	if events == nil {
-		return false, "", fmt.Errorf("agente %q senza adattatore con hook", agent)
+		return InstallResult{}, fmt.Errorf("agente %q senza adattatore con hook", agent)
 	}
 	m, mode, err := readSettings(path)
 	if err != nil {
-		return false, "", err
+		return InstallResult{}, err
 	}
 	hm, err := hooksMap(m)
 	if err != nil {
-		return false, "", err
+		return InstallResult{}, err
 	}
+	var perms map[string]any
+	setMode := false
+	if agent == protocol.AgentClaude {
+		if perms, setMode, err = permissionsNeedMode(m); err != nil {
+			return InstallResult{}, err
+		}
+	}
+	changed := false
 	for _, ev := range events {
 		cmd, err := HookCommandFor(agent, bin, stateDir, ev)
 		if err != nil {
-			return false, "", err
+			return InstallResult{}, err
 		}
 		list, _ := hm[ev].([]any)
 		present := false
@@ -300,15 +372,22 @@ func InstallFor(agent, path, bin, stateDir string, now time.Time) (changed bool,
 		})
 		changed = true
 	}
-	if !changed {
-		return false, "", nil
+	if !changed && !setMode {
+		return InstallResult{}, nil
 	}
-	m["hooks"] = hm
-	backup, err = writeSettings(path, m, mode, now)
-	return true, backup, err
+	if changed {
+		m["hooks"] = hm
+	}
+	if setMode {
+		perms["defaultMode"] = DefaultPermissionMode
+		m["permissions"] = perms
+	}
+	backup, err := writeSettings(path, m, mode, now)
+	return InstallResult{Changed: true, Backup: backup, ModeSet: setMode}, err
 }
 
-// Remove toglie solo gli hook del connettore. Idempotente.
+// Remove toglie solo gli hook del connettore. Idempotente. Non tocca `permissions`: la modalità dei
+// permessi scritta da InstallFor resta una scelta dell'utente (§1.21).
 func Remove(path string, now time.Time) (changed bool, backup string, err error) {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return false, "", nil

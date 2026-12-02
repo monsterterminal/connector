@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -44,6 +45,9 @@ type HookMessage struct {
 	// domande già nei tetti dello schema (protocol.NormalizeQuestions); vuoto = permesso.
 	Kind      string              `json:"kind,omitempty"`
 	Questions []protocol.Question `json:"questions,omitempty"`
+	// PermissionMode (§1.21, «modalità dei permessi», 02/12/2026): il permission_mode di Claude Code
+	// per ogni evento che lo porta («default» per manual). Resta sul socket locale: non va al backend.
+	PermissionMode string `json:"permissionMode,omitempty"`
 }
 
 // Decision è la riga che il connettore scrive all'hook di permesso in attesa (§2.12): Behavior vuoto
@@ -169,6 +173,7 @@ type Tracker struct {
 	mu          sync.Mutex
 	last        map[string]key
 	adapterSeen map[string]time.Time // ultimo stato da un adattatore, per escludere il timer generico
+	modeWarned  map[[2]string]bool   // (sessione, modalità) già segnalate nel log (§1.21)
 	observers   []func(Transition)
 
 	// Permission, se presente, riceve le connessioni degli hook PermissionRequest (fetta 2).
@@ -190,7 +195,7 @@ func NewTracker(j Appender, now func() time.Time, log *slog.Logger) *Tracker {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Tracker{j: j, now: now, log: log, last: map[string]key{}, adapterSeen: map[string]time.Time{}}
+	return &Tracker{j: j, now: now, log: log, last: map[string]key{}, adapterSeen: map[string]time.Time{}, modeWarned: map[[2]string]bool{}}
 }
 
 // Apply registra uno stato. Restituisce true se è una transizione (e quindi è stato scritto).
@@ -261,8 +266,28 @@ func (t *Tracker) lastState(session string) (key, bool) {
 	return k, ok
 }
 
+// notePermissionMode logga a livello WARN, una volta per sessione tmux e valore, che Claude Code è in
+// una modalità che non chiede (§1.21, D3 del 02/12/2026): le richieste di permesso non partono, quindi
+// non arrivano sulla card.
+func (t *Tracker) notePermissionMode(m HookMessage) {
+	if !NonAskingPermissionMode(m.PermissionMode) {
+		return
+	}
+	k := [2]string{m.Session, m.PermissionMode}
+	t.mu.Lock()
+	seen := t.modeWarned[k]
+	t.modeWarned[k] = true
+	t.mu.Unlock()
+	if seen {
+		return
+	}
+	t.log.Warn(fmt.Sprintf("Claude Code in modalità %s nella sessione %s: le richieste non arriveranno sulla card", m.PermissionMode, m.Session),
+		"sessione", m.Session, "modalità", m.PermissionMode)
+}
+
 // HandleHook applica una riga del socket.
 func (t *Tracker) HandleHook(m HookMessage) error {
+	t.notePermissionMode(m)
 	state, waiting, ok := StateFor(m)
 	if !ok {
 		return nil
@@ -322,6 +347,7 @@ func (t *Tracker) serve(c net.Conn) {
 		return
 	}
 	if m.Event == "PermissionRequest" {
+		t.notePermissionMode(m)
 		t.mu.Lock()
 		h := t.Permission
 		t.mu.Unlock()
