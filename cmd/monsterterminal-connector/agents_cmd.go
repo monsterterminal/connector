@@ -40,7 +40,9 @@ func tmuxPaneSession(pane string) (string, error) {
 // attivo, con un evento o un agente ignoto non fa nulla. ctx finisce col SIGTERM che Claude Code manda
 // all'hook di permesso in attesa quando l'utente annulla il prompt con Esc (§2.14): l'hook chiude la
 // connessione ed esce senza decisione. Codex invece uccide il gruppo di processi: l'EOF arriva da sé.
-func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) {
+// Restituisce il codice d'uscita: sempre exitOK, salvo l'unica eccezione di §1.21 («modalità dei
+// permessi», 02/12/2026): UserPromptSubmit di Claude Code in una modalità che non chiede esce con 2.
+func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) int {
 	known := false
 	for _, e := range hookEventsOf(agent) {
 		if e == event {
@@ -51,10 +53,11 @@ func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) {
 	// L'input va letto comunque: l'agente lo scrive e si aspetta che venga consumato.
 	raw, _ := io.ReadAll(io.LimitReader(a.stdin, 1<<20))
 	if !known || pane == "" {
-		return
+		return exitOK
 	}
 	var in struct {
 		SessionID        string          `json:"session_id"`
+		PermissionMode   string          `json:"permission_mode"`
 		NotificationType string          `json:"notification_type"`
 		ToolName         string          `json:"tool_name"`
 		ToolInput        json.RawMessage `json:"tool_input"`
@@ -62,25 +65,34 @@ func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) {
 	_ = json.Unmarshal(raw, &in)
 	session, err := a.paneSession(pane)
 	if err != nil || !protocol.IsSessionName(session) {
-		return
+		return exitOK
 	}
 	msg := agents.HookMessage{Event: event, Session: session, NotificationType: in.NotificationType}
 	if agent != protocol.AgentClaude {
 		msg.Agent = agent // vuoto = Claude Code: la riga resta quella di sempre
+	} else if len(in.PermissionMode) <= 64 {
+		msg.PermissionMode = in.PermissionMode
 	}
 	if len(in.SessionID) <= 128 {
 		msg.ClaudeSession = in.SessionID
 	}
+	if agent == protocol.AgentClaude && event == "UserPromptSubmit" && agents.NonAskingPermissionMode(in.PermissionMode) {
+		// §1.21, D2 del 02/12/2026: l'unica eccezione a «un hook non blocca mai Claude Code». In questa
+		// modalità le richieste non arriverebbero sul telefono: il prompt è bloccato (exit 2), lo stderr
+		// è mostrato nel terminale e al connettore non va nulla, perché l'agente non lavora.
+		fmt.Fprintf(a.stderr, permissionModeBlocked, in.PermissionMode, in.PermissionMode)
+		return exitPromptBlocked
+	}
 	if event != "PermissionRequest" {
 		_ = agents.Send(hookSocket(stateDir), msg, time.Second)
-		return
+		return exitOK
 	}
 	// Hook di permesso (§1.21 «Hook di permesso», §2.12; §1.23 per Codex): porta al connettore lo
 	// strumento e il suo input e aspetta la decisione dalla card: per Claude Code la finestra adattiva,
 	// col prompt nel terminale in parallelo (chi risponde prima vince); per Codex l'attesa configurata,
 	// perché finché l'hook vive la TUI non mostra il prompt.
 	if in.ToolName == "" {
-		return
+		return exitOK
 	}
 	msg.Action = in.ToolName
 	if agent == protocol.AgentClaude && in.ToolName == toolAskUserQuestion {
@@ -96,7 +108,7 @@ func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) {
 	wait := time.Duration(agents.HookTimeoutFor(agent, "PermissionRequest")) * time.Second
 	d, err := agents.Ask(ctx, hookSocket(stateDir), msg, time.Second, wait)
 	if err != nil || d.Behavior == "" {
-		return
+		return exitOK
 	}
 	var decision map[string]any
 	if msg.Kind == protocol.KindQuestion {
@@ -105,7 +117,7 @@ func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) {
 		decision = permissionDecision(d)
 	}
 	if decision == nil {
-		return
+		return exitOK
 	}
 	// La riga nella forma documentata da entrambi gli agenti (Claude Code §1.21; Codex 0.172.0
 	// hooks/src/schema.rs): hookEventName poi decision, in quest'ordine, così il test la confronta
@@ -113,10 +125,24 @@ func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) {
 	out := hookOutput{Output: hookSpecificOutput{HookEventName: "PermissionRequest", Decision: decision}}
 	enc, err := json.Marshal(out)
 	if err != nil {
-		return
+		return exitOK
 	}
 	fmt.Fprintln(a.stdout, string(enc))
+	return exitOK
 }
+
+// exitPromptBlocked è il codice con cui l'hook UserPromptSubmit blocca e cancella il prompt: Claude
+// Code mostra lo stderr all'utente (§1.21, D2 del 02/12/2026).
+const exitPromptBlocked = 2
+
+// permissionModeBlocked è il messaggio dell'hook UserPromptSubmit in una modalità che non chiede
+// (§1.21, D2 del 02/12/2026); i due %s sono la modalità.
+const permissionModeBlocked = "MonsterTerminal: Claude Code è in modalità «%s», quindi le richieste di permesso non arrivano sul telefono e il prompt non è stato inviato.\n" +
+	"Passa alla modalità che chiede (Shift+Tab fino a «default», oppure riavvia con `claude --permission-mode manual`) e rimanda il prompt.\n" +
+	"Se vuoi usare la modalità «%s» senza le card, togli gli hook con `monsterterminal-connector hooks remove`.\n"
+
+// permissionModeSet è la riga di hooks install quando imposta la modalità dei permessi (§1.21, D1).
+const permissionModeSet = "Modalità dei permessi di Claude Code impostata su «default» (chiede prima di eseguire): in modalità auto le richieste non arriverebbero sul telefono."
 
 // hookOutput è lo standard output dell'hook di permesso: {"hookSpecificOutput":{"hookEventName":
 // "PermissionRequest","decision":{…}}}.
@@ -267,7 +293,9 @@ func (a app) cmdHooks(action, stateDir string, yes bool, agent string) error {
 		fmt.Fprintf(a.stdout, "%s non trovato su questo host: nessun hook installato.\n", label)
 		return nil
 	}
-	if agents.InstalledFor(agent, path) {
+	// Gli hook già presenti non bastano: per Claude Code anche la modalità dei permessi deve chiedere
+	// (§1.21, D1 del 02/12/2026), altrimenti l'install la corregge.
+	if agents.InstalledFor(agent, path) && (agent != protocol.AgentClaude || !agents.PermissionModeNeedsFix(path)) {
 		fmt.Fprintf(a.stdout, "Le notifiche di %s sono già attive.\n", label)
 		return nil
 	}
@@ -296,15 +324,18 @@ func (a app) cmdHooks(action, stateDir string, yes bool, agent string) error {
 	if err != nil {
 		return err
 	}
-	_, backup, err := agents.InstallFor(agent, path, bin, abs, a.now())
+	res, err := agents.InstallResultFor(agent, path, bin, abs, a.now())
 	if err != nil {
 		return err
 	}
 	msg := fmt.Sprintf("Notifiche di %s attivate: hook aggiunti in %s.", label, path)
-	if backup != "" {
-		msg += fmt.Sprintf(" Copia di prima: %s.", backup)
+	if res.Backup != "" {
+		msg += fmt.Sprintf(" Copia di prima: %s.", res.Backup)
 	}
 	fmt.Fprintln(a.stdout, msg)
+	if res.ModeSet {
+		fmt.Fprintln(a.stdout, permissionModeSet)
+	}
 	if agent == protocol.AgentCodex {
 		// §1.23 «Fiducia agli hook» (decisione BOSS 2026-11-29): finché la persona non li approva, Codex
 		// ignora hooks.json e la card non riceve nulla; il connettore non può darla al posto suo.

@@ -235,7 +235,7 @@ func TestHookDiPermessoFinoAllaCard(t *testing.T) {
 	}
 	got := make(chan res, 1)
 	go func() {
-		code, out := h.hook("PermissionRequest", "%3", `{"session_id":"abc","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/segreto","description":"pulisce"}}`)
+		code, out := h.hook("PermissionRequest", "%3", `{"session_id":"abc","hook_event_name":"PermissionRequest","permission_mode":"default","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/segreto","description":"pulisce"}}`)
 		got <- res{code, out}
 	}()
 	eventually(t, "request.context al backend", func() bool { return len(h.s.Contexts(id)) == 1 })

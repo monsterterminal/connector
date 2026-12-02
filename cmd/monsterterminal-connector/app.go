@@ -148,9 +148,10 @@ func (a app) run(ctx context.Context, args []string) int {
 	}
 	if cmd == "hook" {
 		// Chiamato da Claude Code o da Codex: non deve mai bloccarli né sporcare la loro uscita (spec
-		// §1.21, §1.23).
+		// §1.21, §1.23). Unica eccezione il codice 2 di UserPromptSubmit in una modalità dei permessi che
+		// non chiede (§1.21, 02/12/2026), deciso da cmdHook.
 		if fs.NArg() == 1 {
-			a.cmdHook(ctx, fs.Arg(0), *stateDir, *agent)
+			return a.cmdHook(ctx, fs.Arg(0), *stateDir, *agent)
 		}
 		return exitOK
 	}

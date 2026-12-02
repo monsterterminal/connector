@@ -21,6 +21,22 @@ accettare la 0.13.0 in produzione PRIMA del tag v0.10.0.
   e `termsUrl` sono obbligatori e `agentVersion` deve essere la versione fissata in `source.ref` (intera,
   non un prefisso); con `adapter.kind` `hooks` l'ultimo passo è `hooks install -yes` per Claude Code e
   `hooks install -agent <agent> -yes` per gli altri.
+- **Modalità dei permessi di Claude Code** (spec §1.21, amendment «modalità dei permessi»). Al collaudo
+  della Fase 1 del 02/12 Claude Code era in modalità `auto` (il default integrato per le sessioni
+  interattive dalla 2.1.283): in quella modalità decide da solo e non emette mai `PermissionRequest`,
+  quindi nessuna richiesta, nessuna push, nessuna card, e nessuno lo diceva all'utente.
+  - `hooks install` (solo Claude Code; Codex invariato) scrive anche `permissions.defaultMode =
+    "default"` in `~/.claude/settings.json` quando la chiave manca o vale `auto`, `bypassPermissions` o
+    `dontAsk`, lascia `acceptEdits`, `plan`, `default`, `manual` e ogni altra chiave, e lo dice con una
+    riga. Con gli hook già presenti ma la modalità da correggere non risponde più «già attive».
+    `hooks remove` non tocca `permissions`.
+  - L'hook `UserPromptSubmit` di Claude Code, dentro tmux, con `permission_mode` `auto`,
+    `bypassPermissions` o `dontAsk` esce con codice 2: il prompt è bloccato e il terminale mostra
+    perché e come passare a una modalità che chiede. Al connettore non va nulla. Campo assente o altro
+    valore: come prima. È l'unica eccezione a «un hook non blocca mai Claude Code».
+  - La riga del socket locale porta `permissionMode`; il connettore logga un WARN, una volta per
+    sessione e valore, quando Claude Code è in una modalità che non chiede. Protocollo col backend
+    invariato (0.13.0); la resa in app è il debito `TD-MT-MODALITA-PERMESSI-IN-APP`.
 
 ## v0.9.0 — 2026-11-29 (Fase 2 «Codex e OpenCode», ADR 0410 A5)
 
