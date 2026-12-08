@@ -19,7 +19,7 @@ import (
 const Version = 1
 
 // SchemaVersion è la versione degli schemi JSON che questo codice implementa (§1.19).
-const SchemaVersion = "0.13.0"
+const SchemaVersion = "0.14.0"
 
 // HeaderSchema dichiara al backend la versione degli schemi, su POST /v1/register e sull'upgrade
 // di GET /v1 (§1.15, ADR 0418 D5). Il backend decide da QUESTO header, chiamata per chiamata, se la
@@ -234,12 +234,52 @@ func (c HostConfig) Validate() error {
 	return nil
 }
 
-// Welcome è la risposta del backend a hello (§1.4).
+// Welcome è la risposta del backend a hello (§1.4). Summary (dalla 0.14.0, ADR 0410 A7, §1.8 «Testo con
+// consenso», §2.17) è il consenso dello spazio di lavoro al «Resoconto intelligente»: il backend lo
+// mette a true solo con il flag acceso, l'interruttore dell'owner acceso e la capacità summary
+// dichiarata in hello; assente vale falso. È il secondo dei due cancelli (il primo è summary=yes nel
+// file dell'host): senza entrambi il connettore non emette agent.summary.
 type Welcome struct {
 	HostID     string     `json:"hostId"`
 	Protocol   int        `json:"protocol"`
 	ServerTime string     `json:"serverTime"`
 	Config     HostConfig `json:"config"`
+	Summary    bool       `json:"summary,omitempty"`
+}
+
+// CapabilitySummary è la capacità dichiarata in hello (schemi 0.14.0, ADR 0410 A7 punto 4, §1.11) dal
+// connettore che sa emettere agent.summary E ha summary=yes nel file dell'host: senza, il backend non
+// manda mai summary: true nel welcome.
+const CapabilitySummary = "summary"
+
+// Modalità dei permessi di Claude Code 2.1.x come viaggiano in agent.state (schemi 0.14.0, ADR 0410 A7
+// punto 3, §1.21 «Modalità dei permessi»): insieme chiuso. `manual` è un alias di default nel file
+// delle impostazioni, non un valore del protocollo.
+const (
+	ModeDefault           = "default"
+	ModeAcceptEdits       = "acceptEdits"
+	ModePlan              = "plan"
+	ModeBypassPermissions = "bypassPermissions"
+	ModeDontAsk           = "dontAsk"
+	ModeAuto              = "auto"
+)
+
+// PermissionModes è l'enum di events/agent.state.json#permissionMode, nello stesso ordine.
+var PermissionModes = []string{ModeDefault, ModeAcceptEdits, ModePlan, ModeBypassPermissions, ModeDontAsk, ModeAuto}
+
+// NormalizePermissionMode porta il permission_mode letto dall'hook nel protocollo: manual → default;
+// un valore dell'insieme passa com'è; qualunque altro (vuoto, sconosciuto, troppo lungo) diventa
+// vuoto, cioè campo assente, perché lo schema è chiuso.
+func NormalizePermissionMode(mode string) string {
+	if mode == "manual" {
+		return ModeDefault
+	}
+	for _, m := range PermissionModes {
+		if m == mode {
+			return m
+		}
+	}
+	return ""
 }
 
 // DecodeWelcome decodifica e valida il corpo di welcome.

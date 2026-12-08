@@ -55,13 +55,7 @@ func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) int {
 	if !known || pane == "" {
 		return exitOK
 	}
-	var in struct {
-		SessionID        string          `json:"session_id"`
-		PermissionMode   string          `json:"permission_mode"`
-		NotificationType string          `json:"notification_type"`
-		ToolName         string          `json:"tool_name"`
-		ToolInput        json.RawMessage `json:"tool_input"`
-	}
+	var in hookInput
 	_ = json.Unmarshal(raw, &in)
 	session, err := a.paneSession(pane)
 	if err != nil || !protocol.IsSessionName(session) {
@@ -84,7 +78,14 @@ func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) int {
 		return exitPromptBlocked
 	}
 	if event != "PermissionRequest" {
-		_ = agents.Send(hookSocket(stateDir), msg, time.Second)
+		// Resoconto (ADR 0410 A7, piano L1 D1): per gli eventi che portano materiale l'hook lo OFFRE e lo
+		// manda solo dopo il «sì» del connettore, che lo dà con il consenso doppio. Mai il prompt
+		// (UserPromptSubmit non è fra gli eventi che offrono, e `prompt` non è nemmeno decodificato).
+		var hs *agents.HookSummary
+		if agents.Offers(agent, event) {
+			hs = summaryMaterial(agent, event, in)
+		}
+		_ = agents.Offer(hookSocket(stateDir), msg, hs, time.Second)
 		return exitOK
 	}
 	// Hook di permesso (§1.21 «Hook di permesso», §2.12; §1.23 per Codex): porta al connettore lo
@@ -131,6 +132,57 @@ func (a app) cmdHook(ctx context.Context, event, stateDir, agent string) int {
 	return exitOK
 }
 
+// hookInput sono i SOLI campi dello stdin dell'hook che il comando legge (Claude Code §1.21, doc degli
+// hook del 2026-12-08; Codex §1.23). Il `prompt` di UserPromptSubmit NON c'è, di proposito (ADR 0410 A7
+// decisione 5): non si legge, non si manda, nemmeno con il consenso.
+type hookInput struct {
+	SessionID        string          `json:"session_id"`
+	PermissionMode   string          `json:"permission_mode"`
+	NotificationType string          `json:"notification_type"`
+	ToolName         string          `json:"tool_name"`
+	ToolInput        json.RawMessage `json:"tool_input"`
+	// Stop di Claude Code: il testo dell'ultima risposta (doc: «usa questo campo, non il transcript»).
+	LastAssistantMessage string `json:"last_assistant_message"`
+	// TaskCreated / TaskCompleted di Claude Code.
+	TaskID      string `json:"task_id"`
+	TaskSubject string `json:"task_subject"`
+	// Codex: il percorso del rollout della sessione (Fase 0 §3.1); null per Claude Code lo lascia vuoto.
+	TranscriptPath string `json:"transcript_path"`
+}
+
+// summaryMaterial è il materiale del resoconto per l'evento, già nei massimi dei campi (2000 rune di
+// testo, 200 di titolo, con l'avviso di taglio); nil se l'evento non ne porta.
+func summaryMaterial(agent, event string, in hookInput) *agents.HookSummary {
+	switch {
+	case agent == protocol.AgentClaude && event == "Stop":
+		if in.LastAssistantMessage == "" {
+			return nil
+		}
+		text, cut := protocol.CutRunes(in.LastAssistantMessage, protocol.MaxSummaryTextRunes)
+		return &agents.HookSummary{Text: text, Truncated: cut}
+	case agent == protocol.AgentClaude && (event == "TaskCreated" || event == "TaskCompleted"):
+		if in.TaskSubject == "" {
+			return nil
+		}
+		title, cut := protocol.CutRunes(in.TaskSubject, protocol.MaxSummaryTitleRunes)
+		id := in.TaskID
+		if len(id) > 128 {
+			id = id[:128]
+		}
+		status := protocol.ItemPending
+		if event == "TaskCompleted" {
+			status = protocol.ItemCompleted
+		}
+		return &agents.HookSummary{TaskID: id, TaskSubject: title, TaskStatus: status, Truncated: cut}
+	case agent == protocol.AgentCodex && (event == "Stop" || event == "PostToolUse"):
+		if in.TranscriptPath == "" || len(in.TranscriptPath) > 4096 {
+			return nil
+		}
+		return &agents.HookSummary{TranscriptPath: in.TranscriptPath}
+	}
+	return nil
+}
+
 // exitPromptBlocked è il codice con cui l'hook UserPromptSubmit blocca e cancella il prompt: Claude
 // Code mostra lo stderr all'utente (§1.21, D2 del 02/12/2026).
 const exitPromptBlocked = 2
@@ -140,6 +192,9 @@ const exitPromptBlocked = 2
 const permissionModeBlocked = "MonsterTerminal: Claude Code è in modalità «%s», quindi le richieste di permesso non arrivano sul telefono e il prompt non è stato inviato.\n" +
 	"Passa alla modalità che chiede (Shift+Tab fino a «default», oppure riavvia con `claude --permission-mode manual`) e rimanda il prompt.\n" +
 	"Se vuoi usare la modalità «%s» senza le card, togli gli hook con `monsterterminal-connector hooks remove`.\n"
+
+// summaryHooksAdded è la riga di hooks install quando aggiunge gli hook dei compiti (ADR 0410 A7).
+const summaryHooksAdded = "Hook dei compiti (TaskCreated, TaskCompleted) aggiunti per il Resoconto: con summary=yes nel file dell'host e il Resoconto acceso nello spazio di lavoro, i titoli dei compiti e l'ultimo messaggio dell'agente vanno al backend; mai l'output del terminale, mai i prompt."
 
 // permissionModeSet è la riga di hooks install quando imposta la modalità dei permessi (§1.21, D1).
 const permissionModeSet = "Modalità dei permessi di Claude Code impostata su «default» (chiede prima di eseguire): in modalità auto le richieste non arriverebbero sul telefono."
@@ -294,8 +349,10 @@ func (a app) cmdHooks(action, stateDir string, yes bool, agent string) error {
 		return nil
 	}
 	// Gli hook già presenti non bastano: per Claude Code anche la modalità dei permessi deve chiedere
-	// (§1.21, D1 del 02/12/2026), altrimenti l'install la corregge.
-	if agents.InstalledFor(agent, path) && (agent != protocol.AgentClaude || !agents.PermissionModeNeedsFix(path)) {
+	// (§1.21, D1 del 02/12/2026), altrimenti l'install la corregge; e devono esserci anche gli hook dei
+	// compiti (ADR 0410 A7), che un'installazione della 0.10.0 non ha.
+	summaryBefore := agent != protocol.AgentClaude || agents.SummaryHooksInstalled(path)
+	if agents.InstalledFor(agent, path) && summaryBefore && (agent != protocol.AgentClaude || !agents.PermissionModeNeedsFix(path)) {
 		fmt.Fprintf(a.stdout, "Le notifiche di %s sono già attive.\n", label)
 		return nil
 	}
@@ -335,6 +392,9 @@ func (a app) cmdHooks(action, stateDir string, yes bool, agent string) error {
 	fmt.Fprintln(a.stdout, msg)
 	if res.ModeSet {
 		fmt.Fprintln(a.stdout, permissionModeSet)
+	}
+	if agent == protocol.AgentClaude && !summaryBefore {
+		fmt.Fprintln(a.stdout, summaryHooksAdded)
 	}
 	if agent == protocol.AgentCodex {
 		// §1.23 «Fiducia agli hook» (decisione BOSS 2026-11-29): finché la persona non li approva, Codex
@@ -385,9 +445,17 @@ func (a app) agentsWithAdapter(home string, oc *opencode.Adapter) []protocol.Age
 
 // startAgents avvia, per run, il socket degli hook, il timer di inattività, il gestore delle
 // richieste di permesso (§2.12) e l'adattatore local-api di OpenCode (ADR 0410 A5, §1.24).
-func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journal, stateDir string) (*agents.Thresholds, *agents.Requests, *opencode.Adapter) {
+func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journal, stateDir string, summaryHost bool) (*agents.Thresholds, *agents.Requests, *opencode.Adapter, *agents.Summaries) {
 	tr := agents.NewTracker(j, a.now, log)
 	th := agents.NewThresholds()
+	home0, _ := a.home()
+	// Resoconto (ADR 0410 A7): il primo cancello è summary=yes nel file dell'host; il secondo arriva
+	// con welcome.summary (OnWelcome). I piani di Codex si leggono solo sotto la sua cartella delle sessioni.
+	sm := agents.NewSummaries(agents.SummariesConfig{
+		Host: summaryHost, CodexRoot: agents.CodexSessionsRoot(home0, a.getenv("CODEX_HOME")),
+		Journal: j, Now: a.now, Logger: log,
+	})
+	tr.Summaries = sm
 	rq := agents.NewRequests(agents.RequestsConfig{Socket: a.tmuxSocket, Now: a.now, Logger: log, Probe: a.sessionProbe}, tr)
 	go func() {
 		if err := agents.Listen(ctx, hookSocket(stateDir), tr); err != nil {
@@ -401,7 +469,7 @@ func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journ
 		Requests: rq, Tracker: tr, Logger: log, Now: a.now,
 	})
 	go oc.Run(ctx)
-	return th, rq, oc
+	return th, rq, oc, sm
 }
 
 // capabilities dichiarate in hello (§1.6): `hooks` se almeno un adattatore sa consegnare le richieste
@@ -410,7 +478,9 @@ func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journ
 // chiedere e preparare un aggiornamento. Che poi lo applichi lo dicono gli interruttori
 // (autoUpdateEnabled in hello e l'interruttore del backend), non la capacità. `catalog-install` dalla
 // v0.8.0 (ADR 0410 A4, §1.11): solo con catalog_install=yes nel file dell'host.
-func (a app) capabilities(catalogInstall, localAPI bool) []string {
+// `summary` dalla v0.11.0 (ADR 0410 A7 punto 4, §1.11): solo con summary=yes nel file dell'host; dice
+// «so emettere agent.summary e il padrone della macchina lo permette», il backend decide il resto.
+func (a app) capabilities(catalogInstall, localAPI, summary bool) []string {
 	caps := []string{}
 	if localAPI {
 		caps = append(caps, "hooks")
@@ -424,6 +494,9 @@ func (a app) capabilities(catalogInstall, localAPI bool) []string {
 	}
 	if catalogInstall {
 		caps = append(caps, protocol.CapabilityCatalogInstall)
+	}
+	if summary {
+		caps = append(caps, protocol.CapabilitySummary)
 	}
 	return append(caps, "auto-update")
 }

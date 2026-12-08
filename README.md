@@ -259,12 +259,26 @@ monsterterminal` a mano se l'aveva creato lo script. Se la registrazione fallisc
 revocato o già usato: 401) il servizio non viene installato e restano binario e configurazione:
 basta rilanciare il comando con un token nuovo. Con una firma non valida non resta nulla.
 
-`connector.conf` è una riga `chiave=valore` per impostazione (`auto_update`, `catalog_install` con
-`yes`/`no`; `user`, `server`, `installed_version` informative), commenti con `#`. `run` lo legge
-all'avvio (`-config FILE`, default quel percorso) e riporta le due scelte in `hello` (§1.11): il
-backend le vede, non le può cambiare. Senza file valgono i default (tutto acceso); con una chiave
-sconosciuta o un valore non interpretabile il servizio **non parte** e il log dice riga e chiave.
-Cambiata un'impostazione, `systemctl restart monsterterminal-connector`.
+`connector.conf` è una riga `chiave=valore` per impostazione (`auto_update`, `catalog_install`,
+`summary` con `yes`/`no`; `user`, `server`, `installed_version` informative), commenti con `#`. `run`
+lo legge all'avvio (`-config FILE`, default quel percorso) e riporta le scelte in `hello` (§1.11): il
+backend le vede, non le può cambiare. Senza file valgono i default (tutto acceso, **salvo `summary`**,
+che nasce spento); con una chiave sconosciuta o un valore non interpretabile il servizio **non parte**
+e il log dice riga e chiave. Cambiata un'impostazione, `systemctl restart monsterterminal-connector`.
+
+**`summary` — il «Resoconto intelligente» (ADR 0410 A7, dalla v0.11.0).** È l'unica impostazione che
+fa lasciare del testo all'host, per questo `install.sh` non la scrive e nasce `no`: la accende a mano
+il padrone della macchina (`summary=yes`), e serve anche il secondo consenso, quello dello spazio di
+lavoro (interruttore «Resoconto» dell'owner in MonsterTerminal), che il backend comunica al connettore
+nel `welcome`. Con entrambi, dall'host escono SOLO: i **titoli dei compiti** dell'agente con il loro
+stato (Claude Code `TaskCreated`/`TaskCompleted`; Codex il piano di `update_plan` letto dal rollout
+sotto `~/.codex/sessions`) e l'**ultimo messaggio** dell'agente (Claude Code `Stop`), al più 4 KiB per
+evento, troncati con avviso. **Mai** l'output del terminale, **mai** il prompt dell'utente, nemmeno
+col consenso. Il testo vive nel database di MonsterTerminal in una riga per sessione, sovrascritta e
+cancellata 24 ore dopo la fine della sessione; mai nelle notifiche push. Sugli host installati prima
+della v0.11.0 i compiti arrivano dopo un nuovo `monsterterminal-connector hooks install` (aggiunge gli
+hook `TaskCreated`/`TaskCompleted`; le card non si fermano nel frattempo); l'ultimo messaggio funziona
+subito. OpenCode per ora resta al solo stato (il suo todo è sperimentale e spento di default).
 
 Lo script si ferma senza installare nulla se la firma del rilascio non è valida o se non porta la
 chiave pubblica: la verifica non è opzionale. `--insecure-skip-signature` esiste solo per istanze di
