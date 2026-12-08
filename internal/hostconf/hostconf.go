@@ -26,6 +26,11 @@ type Config struct {
 	AutoUpdate bool
 	// CatalogInstall: installazione degli agenti dal catalogo (ADR 0409 D7). Default: acceso.
 	CatalogInstall bool
+	// Summary: il consenso dell'host al «Resoconto intelligente» (ADR 0410 A7, spec §1.8 «Testo con
+	// consenso», §2.17): con yes il connettore può emettere agent.summary — compiti ed esito delle
+	// sessioni, mai l'output del terminale — e solo se anche lo spazio di lavoro lo ha acceso (welcome).
+	// Default: SPENTO (decisione BOSS 2026-12-08): è l'unica chiave che fa lasciare testo all'host.
+	Summary bool
 	// User è l'utente con cui gira il connettore, come lo ha scritto l'installatore (solo informativo:
 	// chi gira davvero lo dice il sistema).
 	User string
@@ -36,8 +41,9 @@ type Config struct {
 }
 
 // Default è la configurazione di un host senza file: tutto acceso, come decide install.sh senza
-// opzioni (--no-auto-update, --no-catalog).
-func Default() Config { return Config{AutoUpdate: true, CatalogInstall: true} }
+// opzioni (--no-auto-update, --no-catalog), SALVO summary, che nasce spento: il testo dei compiti lascia
+// l'host solo se il padrone della macchina scrive summary=yes (ADR 0410 A7).
+func Default() Config { return Config{AutoUpdate: true, CatalogInstall: true, Summary: false} }
 
 // Load legge il file. Se non esiste restituisce Default() e found=false: il file è facoltativo
 // (una compilazione a mano non lo ha), ma se c'è deve essere interpretabile per intero.
@@ -77,15 +83,18 @@ func Parse(r io.Reader) (Config, error) {
 		}
 		seen[key] = true
 		switch key {
-		case "auto_update", "catalog_install":
+		case "auto_update", "catalog_install", "summary":
 			b, err := parseBool(value)
 			if err != nil {
 				return Default(), fmt.Errorf("riga %d: %s: %w", n, key, err)
 			}
-			if key == "auto_update" {
+			switch key {
+			case "auto_update":
 				cfg.AutoUpdate = b
-			} else {
+			case "catalog_install":
 				cfg.CatalogInstall = b
+			case "summary":
+				cfg.Summary = b
 			}
 		case "user":
 			cfg.User = value

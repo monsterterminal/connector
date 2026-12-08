@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://monsterterminal.com/schemas/connector/0.14.0/events/agent.state.json",
+  "title": "agent.state",
+  "description": "Stato di un agente in una sessione (§1.8). Schema del campo data del messaggio event.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "session": {
+      "$ref": "../common.json#/$defs/sessionName"
+    },
+    "agent": {
+      "$ref": "../common.json#/$defs/agentId"
+    },
+    "state": {
+      "$ref": "../common.json#/$defs/agentState"
+    },
+    "source": {
+      "enum": [
+        "hook",
+        "output-pattern",
+        "idle-timer"
+      ]
+    },
+    "waitingFor": {
+      "enum": [
+        "permesso",
+        "domanda",
+        "sconosciuto"
+      ],
+      "description": "solo con state attende-input (§2.9)"
+    },
+    "requestId": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "richiesta aperta dall'agente, solo con attende-input (§2.9)"
+    },
+    "permissionMode": {
+      "enum": [
+        "default",
+        "acceptEdits",
+        "plan",
+        "bypassPermissions",
+        "dontAsk",
+        "auto"
+      ],
+      "description": "Dalla 0.14.0 (ADR 0410 A7, TD-MT-MODALITA-PERMESSI-IN-APP): la modalità dei permessi letta dall'hook di Claude Code 2.1.x (§1.21 «Modalità dei permessi»), facoltativa; il livello generico non la manda. auto, bypassPermissions e dontAsk non chiedono: le richieste non arrivano sulla card."
+    }
+  },
+  "required": [
+    "session",
+    "agent",
+    "state",
+    "source"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "not": {
+              "const": "attende-input"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "waitingFor"
+              ]
+            },
+            {
+              "required": [
+                "requestId"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

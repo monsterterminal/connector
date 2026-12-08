@@ -25,9 +25,12 @@ import (
 // le righe del client sul telefono) e 0.10.0 (2026-11-17, ADR 0438: aggiornamento automatico del
 // connettore; update.check e update.none, security nel manifest, autoUpdate in host-config) e 0.11.0
 // (2026-11-26, ADR 0410 A4: catalogo di ricette firmate; expiresAt, source e passo fetch nella ricetta,
-// motivi chiusi di catalog.install.result). Ogni test gira su ognuna.
+// motivi chiusi di catalog.install.result), 0.12.0 (2026-11-29, ADR 0410 A5: adapter per agente e attesa
+// dell'hook di Codex), 0.13.0 (2026-11-30, ADR 0410 A6: agentVersion e termsUrl nella ricetta) e 0.14.0
+// (2026-12-08, ADR 0410 A7, Fase 4: l'evento agent.summary col consenso doppio, permissionMode in
+// agent.state, capacità summary in hello, summary nel welcome). Ogni test gira su ognuna.
 var versions = []string{"0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0",
-	"0.11.0", "0.12.0", "0.13.0"}
+	"0.11.0", "0.12.0", "0.13.0", "0.14.0"}
 
 func baseID(version string) string {
 	return "https://monsterterminal.com/schemas/connector/" + version + "/"
@@ -169,6 +172,19 @@ var wantMessages = map[string]map[string][]string{
 	// 0.13.0 (2026-11-30, ADR 0410 A6): nessun messaggio nuovo; agentVersion e termsUrl facoltativi nella
 	// ricetta.
 	"0.13.0": {
+		"connector-to-backend": {"catalog.install.progress", "catalog.install.result", "error",
+			"event", "file.cancel.result", "file.put.result", "hello", "request.closed", "request.context",
+			"request.respond.result", "session.buffer.result", "session.capture.result", "session.closed",
+			"session.interrupt.result", "session.kill.result", "session.opened", "session.refresh.result",
+			"session.rename.result", "session.zoom.result", "sessions.list.result", "update.check", "update.result"},
+		"backend-to-connector": {"catalog.install", "config.update", "error", "events.ack", "file.cancel",
+			"file.put", "request.respond", "session.buffer", "session.capture", "session.close", "session.config",
+			"session.interrupt", "session.kill", "session.open", "session.refresh", "session.rename", "session.resize",
+			"session.zoom", "sessions.list", "update.available", "update.none", "welcome"},
+	},
+	// 0.14.0 (2026-12-08, ADR 0410 A7): nessun messaggio nuovo; l'evento agent.summary (kind nuovo di event),
+	// permissionMode in agent.state, la capacità summary in hello e summary nel welcome.
+	"0.14.0": {
 		"connector-to-backend": {"catalog.install.progress", "catalog.install.result", "error",
 			"event", "file.cancel.result", "file.put.result", "hello", "request.closed", "request.context",
 			"request.respond.result", "session.buffer.result", "session.capture.result", "session.closed",
@@ -1354,4 +1370,190 @@ func TestZeroTrediciEstendeZeroDodici(t *testing.T) {
 	ok("termsUrl", tuRE, "https://www.anthropic.com/legal/consumer-terms", true)
 	ok("termsUrl", tuRE, "http://example.com/terms", false)
 	ok("termsUrl", tuRE, "javascript:alert(1)", false)
+}
+
+// TestZeroQuattordiciEstendeZeroTredici — [#26 asse B] ADR 0410 A7, spec §1.8 «Testo con consenso», §1.6,
+// §1.11, §2.17: la 0.14.0 non toglie nulla alla 0.13.0 e aggiunge solo ciò che l'amendment prevede: il file
+// nuovo events/agent.summary.json (e il suo kind in event.json), permissionMode facoltativo in agent.state,
+// la capacità summary in hello.capabilities, summary booleano facoltativo nel welcome. Ogni altro file resta
+// byte per byte uguale (salvo $id). Vincolo F4.4 (decisione BOSS 2026-12-08): agent.summary è chiuso e
+// nessuna sua proprietà porta l'output del terminale né il prompt dell'utente.
+func TestZeroQuattordiciEstendeZeroTredici(t *testing.T) {
+	old, cur := loadAll(t, "0.13.0"), loadAll(t, "0.14.0")
+	props := func(n map[string]any) map[string]any { p, _ := n["properties"].(map[string]any); return p }
+	bodyOf := func(doc map[string]any) map[string]any { b, _ := props(doc)["body"].(map[string]any); return b }
+	same := func(a, b any) bool {
+		return string(mustJSON(t, map[string]any{"v": a})) == string(mustJSON(t, map[string]any{"v": b}))
+	}
+	list := func(n any) []string {
+		var out []string
+		r, _ := n.([]any)
+		for _, k := range r {
+			out = append(out, k.(string))
+		}
+		sort.Strings(out)
+		return out
+	}
+	const (
+		summary = "events/agent.summary.json"
+		state   = "events/agent.state.json"
+		event   = "messages/connector-to-backend/event.json"
+		hello   = "messages/connector-to-backend/hello.json"
+		welcome = "messages/backend-to-connector/welcome.json"
+	)
+	changed := map[string]bool{state: true, event: true, hello: true, welcome: true}
+	if len(cur) != len(old)+1 {
+		t.Errorf("0.14.0 ha %d file, la 0.13.0 %d: atteso un solo file nuovo (%s)", len(cur), len(old), summary)
+	}
+	if _, ok := cur[summary]; !ok {
+		t.Fatalf("%s manca in 0.14.0", summary)
+	}
+	if _, ok := old[summary]; ok {
+		t.Errorf("%s non deve esistere in 0.13.0", summary)
+	}
+	for rel, o := range old {
+		c, ok := cur[rel]
+		if !ok {
+			t.Errorf("%s: sparito in 0.14.0", rel)
+			continue
+		}
+		if changed[rel] {
+			continue
+		}
+		if string(mustJSON(t, o)) != string(mustJSON(t, c)) {
+			t.Errorf("%s: 0.14.0 cambia un file che doveva restare uguale alla 0.13.0", rel)
+		}
+	}
+
+	// agent.state: il solo campo nuovo è permissionMode, facoltativo, con l'insieme di Claude Code 2.1.x.
+	os, cs := old[state], cur[state]
+	if !same(os["required"], cs["required"]) || !same(os["allOf"], cs["allOf"]) || cs["additionalProperties"] != false {
+		t.Error("agent.state: required, allOf e additionalProperties devono restare quelli della 0.13.0")
+	}
+	if len(props(cs)) != len(props(os))+1 {
+		t.Errorf("agent.state: atteso il solo campo nuovo permissionMode, trovati %d campi contro %d", len(props(cs)), len(props(os)))
+	}
+	for k, v := range props(os) {
+		if !same(v, props(cs)[k]) {
+			t.Errorf("agent.state: campo %s cambiato", k)
+		}
+	}
+	pm, _ := props(cs)["permissionMode"].(map[string]any)
+	if fmt.Sprint(list(pm["enum"])) != "[acceptEdits auto bypassPermissions default dontAsk plan]" {
+		t.Errorf("agent.state.permissionMode: enum %v, atteso l'insieme di Claude Code 2.1.x (§1.21)", pm["enum"])
+	}
+
+	// La lista ordinata della 0.13.0 più un valore, per confrontarla con quella della 0.14.0.
+	plus := func(n any, extra string) string {
+		l := append(list(n), extra)
+		sort.Strings(l)
+		return fmt.Sprint(l)
+	}
+
+	// event: il solo cambiamento è il kind agent.summary in più.
+	oldKind, curKind := props(bodyOf(old[event]))["kind"].(map[string]any), props(bodyOf(cur[event]))["kind"].(map[string]any)
+	if fmt.Sprint(list(curKind["enum"])) != plus(oldKind["enum"], "agent.summary") {
+		t.Errorf("event.kind: %v, atteso quello della 0.13.0 più agent.summary", curKind["enum"])
+	}
+	if !same(bodyOf(old[event])["required"], bodyOf(cur[event])["required"]) {
+		t.Error("event: 0.14.0 cambia i campi obbligatori del corpo")
+	}
+	for k, v := range props(bodyOf(old[event])) {
+		if k != "kind" && !same(v, props(bodyOf(cur[event]))[k]) {
+			t.Errorf("event body: campo %s cambiato", k)
+		}
+	}
+
+	// hello: la sola capacità nuova è summary.
+	oc, cc := props(bodyOf(old[hello]))["capabilities"].(map[string]any), props(bodyOf(cur[hello]))["capabilities"].(map[string]any)
+	oi, ci := oc["items"].(map[string]any), cc["items"].(map[string]any)
+	if fmt.Sprint(list(ci["enum"])) != plus(oi["enum"], "summary") {
+		t.Errorf("hello.capabilities: %v, atteso quello della 0.13.0 più summary", ci["enum"])
+	}
+	if !same(bodyOf(old[hello])["required"], bodyOf(cur[hello])["required"]) || len(props(bodyOf(cur[hello]))) != len(props(bodyOf(old[hello]))) {
+		t.Error("hello: 0.14.0 cambia i campi del corpo oltre all'enum delle capacità")
+	}
+	for k, v := range props(bodyOf(old[hello])) {
+		if k != "capabilities" && !same(v, props(bodyOf(cur[hello]))[k]) {
+			t.Errorf("hello body: campo %s cambiato", k)
+		}
+	}
+
+	// welcome: il solo campo nuovo è summary, booleano, facoltativo.
+	ow, cw := bodyOf(old[welcome]), bodyOf(cur[welcome])
+	if !same(ow["required"], cw["required"]) || len(props(cw)) != len(props(ow))+1 {
+		t.Errorf("welcome: atteso il solo campo nuovo summary, facoltativo; trovati %d campi contro %d, required %v", len(props(cw)), len(props(ow)), cw["required"])
+	}
+	for k, v := range props(ow) {
+		if !same(v, props(cw)[k]) {
+			t.Errorf("welcome body: campo %s cambiato", k)
+		}
+	}
+	if sm, _ := props(cw)["summary"].(map[string]any); sm == nil || sm["type"] != "boolean" {
+		t.Errorf("welcome.summary: atteso booleano, trovato %v", props(cw)["summary"])
+	}
+
+	// agent.summary: chiuso, coi limiti dell'amendment; nessuna proprietà per l'output del terminale né per
+	// il prompt (vincolo F4.4).
+	as := cur[summary]
+	if as["additionalProperties"] != false {
+		t.Error("agent.summary deve essere chiuso")
+	}
+	ap := props(as)
+	if fmt.Sprint(list(as["required"])) != "[agent kind session source truncated]" {
+		t.Errorf("agent.summary.required: %v", as["required"])
+	}
+	wantProps := []string{"agent", "items", "kind", "session", "source", "text", "truncated"}
+	var gotProps []string
+	for k := range ap {
+		gotProps = append(gotProps, k)
+	}
+	sort.Strings(gotProps)
+	if fmt.Sprint(gotProps) != fmt.Sprint(wantProps) {
+		t.Errorf("agent.summary.properties: %v, attese %v (elenco chiuso, vincolo F4.4)", gotProps, wantProps)
+	}
+	for _, vietata := range []string{"output", "buffer", "capture", "transcript", "prompt"} {
+		if _, ok := ap[vietata]; ok {
+			t.Errorf("agent.summary porta %q: l'output del terminale e il prompt non viaggiano (F4.4)", vietata)
+		}
+	}
+	if fmt.Sprint(list(ap["kind"].(map[string]any)["enum"])) != "[last-message plan tasks]" {
+		t.Errorf("agent.summary.kind: %v", ap["kind"])
+	}
+	if fmt.Sprint(list(ap["source"].(map[string]any)["enum"])) != "[api hook rollout]" {
+		t.Errorf("agent.summary.source: %v", ap["source"])
+	}
+	items := ap["items"].(map[string]any)
+	if items["maxItems"] != float64(50) {
+		t.Errorf("agent.summary.items: maxItems %v, atteso 50", items["maxItems"])
+	}
+	item := items["items"].(map[string]any)
+	if item["additionalProperties"] != false || fmt.Sprint(list(item["required"])) != "[status title]" {
+		t.Errorf("agent.summary.items[]: chiuso con title e status obbligatori, trovato %v", item)
+	}
+	title := props(item)["title"].(map[string]any)
+	if title["maxLength"] != float64(200) || title["minLength"] != float64(1) {
+		t.Errorf("agent.summary.items[].title: 1..200, trovato %v", title)
+	}
+	if fmt.Sprint(list(props(item)["status"].(map[string]any)["enum"])) != "[completed in_progress pending]" {
+		t.Errorf("agent.summary.items[].status: %v", props(item)["status"])
+	}
+	text := ap["text"].(map[string]any)
+	if text["maxLength"] != float64(2000) || text["minLength"] != float64(1) {
+		t.Errorf("agent.summary.text: 1..2000, trovato %v", text)
+	}
+	if ap["truncated"].(map[string]any)["type"] != "boolean" {
+		t.Errorf("agent.summary.truncated: booleano, trovato %v", ap["truncated"])
+	}
+	// text solo con last-message, items con gli altri: la regola sta nell'allOf (if/then/else).
+	allOf, _ := as["allOf"].([]any)
+	if len(allOf) != 1 {
+		t.Fatalf("agent.summary.allOf: attesa una regola, trovate %d", len(allOf))
+	}
+	rule := allOf[0].(map[string]any)
+	cond := props(rule["if"].(map[string]any))["kind"].(map[string]any)
+	then, els := rule["then"].(map[string]any), rule["else"].(map[string]any)
+	if cond["const"] != "last-message" || fmt.Sprint(list(then["required"])) != "[text]" || fmt.Sprint(list(els["required"])) != "[items]" {
+		t.Errorf("agent.summary: text solo con last-message e items con gli altri kind, trovato if=%v then=%v else=%v", cond, then, els)
+	}
 }

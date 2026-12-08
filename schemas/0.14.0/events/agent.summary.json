@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://monsterterminal.com/schemas/connector/0.14.0/events/agent.summary.json",
+  "title": "agent.summary",
+  "description": "Compiti ed esito di una sessione (§1.8 «Testo con consenso», §2.17, ADR 0410 A7). Schema del campo data del messaggio event. È l'unico evento che porta testo del cliente: il connettore lo emette solo con summary=yes nel file dell'host E summary: true nel welcome dello spazio (consenso doppio, decisione BOSS 2026-12-08). Nessuna proprietà porta l'output del terminale né il prompt dell'utente (vincolo F4.4): solo i compiti (items) e l'ultimo messaggio dell'agente (text). Il tetto di 4 KiB di §1.8 sul data serializzato vale anche qui e prevale sui massimi dei singoli campi: il connettore taglia e lo dice con truncated.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "session": {
+      "$ref": "../common.json#/$defs/sessionName"
+    },
+    "agent": {
+      "$ref": "../common.json#/$defs/agentId"
+    },
+    "kind": {
+      "enum": [
+        "tasks",
+        "last-message",
+        "plan"
+      ],
+      "description": "tasks = lista dei compiti (Claude Code TaskCreated/TaskCompleted, OpenCode todo); last-message = ultimo messaggio dell'agente (Claude Code Stop); plan = piano (Codex update_plan)"
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "in_progress",
+              "completed"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "status"
+        ]
+      },
+      "description": "compiti o passi del piano con il loro stato; solo con kind tasks o plan, al più 50"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "ultimo messaggio dell'agente, solo con kind last-message; mai il prompt dell'utente, mai l'output del terminale"
+    },
+    "source": {
+      "enum": [
+        "hook",
+        "api",
+        "rollout"
+      ],
+      "description": "da dove viene il resoconto: hook dell'agente, API locale (OpenCode), file di rollout (Codex)"
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "vero se il connettore ha tagliato items o text per i massimi dei campi o per il tetto di 4 KiB"
+    }
+  },
+  "required": [
+    "session",
+    "agent",
+    "kind",
+    "source",
+    "truncated"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "last-message"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "text"
+        ],
+        "not": {
+          "required": [
+            "items"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "items"
+        ],
+        "not": {
+          "required": [
+            "text"
+          ]
+        }
+      }
+    }
+  ]
+}

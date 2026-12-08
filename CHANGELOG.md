@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.11.0 — non datata (cruscotto degli agenti e Resoconto intelligente, ADR 0410 A7)
+
+Fase 4 del piano «dopo il lancio»: questa voce porta per ora il solo **contratto** (lotto L0); il
+connettore dichiara ancora 0.13.0 e non emette nulla di nuovo. **Vincolo di rilascio D8**: il backend che
+accetta la 0.14.0 è su `main` (e in produzione) PRIMA del tag v0.11.0.
+
+- **Schemi 0.14.0** (`schemas/0.14.0`, copia identica byte per byte a quella del backend): l'evento
+  `agent.summary` (compiti ed esito di una sessione: `kind` `tasks` | `last-message` | `plan`, `items[]`
+  al più 50 con `title` 1..200 e `status` `pending` | `in_progress` | `completed`, `text` 1..2000 solo
+  con `last-message`, `source` `hook` | `api` | `rollout`, `truncated`), l'**unico** evento che porta
+  testo del cliente e **solo col consenso doppio**: `summary=yes` nel file dell'host E `summary: true`
+  nel `welcome` dello spazio. Mai l'output del terminale, mai il prompt dell'utente, nemmeno con il
+  consenso. `permissionMode` facoltativo in `agent.state` (l'insieme di Claude Code 2.1.x: `default`,
+  `acceptEdits`, `plan`, `bypassPermissions`, `dontAsk`, `auto`), la capacità `summary` in
+  `hello.capabilities`, `summary` booleano facoltativo nel `welcome`. Ogni altro file è identico alla
+  0.13.0 salvo `$id` (test `TestZeroQuattordiciEstendeZeroTredici`).
+- **`summary` in `connector.conf`** (`internal/hostconf`): `yes`/`no`, **default `no`**: è l'unica chiave
+  che fa lasciare testo all'host, e la scrive solo il padrone della macchina. `install.sh` non la scrive.
+- Non ancora (lotto L1): l'invio di `agent.summary` dagli hook `Stop`, `TaskCreated`/`TaskCompleted`,
+  da `update_plan` di Codex e da `GET /session/:id/todo` di OpenCode; la capacità `summary` in `hello`;
+  `permissionMode` in `agent.state`; il passaggio a `SchemaVersion = 0.14.0`.
+
 ## v0.10.0 — non datata (consenso del dialogo d'installazione, ADR 0410 A6)
 
 Protocollo sempre 1; il connettore implementa gli schemi **0.13.0** e lo dichiara con

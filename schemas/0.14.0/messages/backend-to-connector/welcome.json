@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://monsterterminal.com/schemas/connector/0.14.0/messages/backend-to-connector/welcome.json",
+  "title": "welcome",
+  "description": "Risposta a hello (§1.4, §1.11)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "welcome"
+    },
+    "id": {
+      "$ref": "../../common.json#/$defs/uuid"
+    },
+    "re": {
+      "$ref": "../../common.json#/$defs/uuid"
+    },
+    "ts": {
+      "$ref": "../../common.json#/$defs/timestamp"
+    },
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hostId": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "protocol": {
+          "$ref": "../../common.json#/$defs/protocol"
+        },
+        "serverTime": {
+          "$ref": "../../common.json#/$defs/timestamp"
+        },
+        "config": {
+          "$ref": "../../objects/host-config.json"
+        },
+        "summary": {
+          "type": "boolean",
+          "description": "Dalla 0.14.0 (ADR 0410 A7, §2.17), facoltativo: vero se lo spazio di lavoro ha acceso l'interruttore «Resoconto» (solo owner) col flag monsterterminal.summary_ui acceso; assente = falso. Il connettore emette agent.summary solo con questo vero E summary=yes nel proprio file: mai testo a uno spazio che non lo vuole."
+        }
+      },
+      "required": [
+        "hostId",
+        "protocol",
+        "serverTime",
+        "config"
+      ]
+    }
+  },
+  "required": [
+    "type",
+    "id",
+    "ts",
+    "body",
+    "re"
+  ]
+}
