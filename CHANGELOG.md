@@ -18,9 +18,47 @@ accetta la 0.14.0 è su `main` (e in produzione) PRIMA del tag v0.11.0.
   0.13.0 salvo `$id` (test `TestZeroQuattordiciEstendeZeroTredici`).
 - **`summary` in `connector.conf`** (`internal/hostconf`): `yes`/`no`, **default `no`**: è l'unica chiave
   che fa lasciare testo all'host, e la scrive solo il padrone della macchina. `install.sh` non la scrive.
-- Non ancora (lotto L1): l'invio di `agent.summary` dagli hook `Stop`, `TaskCreated`/`TaskCompleted`,
-  da `update_plan` di Codex e da `GET /session/:id/todo` di OpenCode; la capacità `summary` in `hello`;
-  `permissionMode` in `agent.state`; il passaggio a `SchemaVersion = 0.14.0`.
+- **Lotto L1 — il connettore emette `agent.summary` e dichiara gli schemi 0.14.0** (`SchemaVersion =
+  0.14.0`, header `X-MonsterTerminal-Schema`). Il consenso è doppio e lo verifica il connettore:
+  la capacità **`summary`** in `hello` solo con `summary=yes` nel file dell'host; gli eventi solo se il
+  `welcome` dello spazio porta `summary: true` (assente = falso, a ogni ricollegamento). Senza uno dei
+  due: nessun evento, nessun testo in memoria, un log `info` una volta per sessione («resoconto spento:
+  …» col motivo). Spegnere il consenso dello spazio cancella subito ciò che è in memoria.
+- **Stretta di mano sul socket locale** (spec §1.21 emendata l'8/12 per A7): l'hook manda l'evento
+  SENZA testo con `summaryOffer`, il connettore risponde `{"summary":true|false}` sulla stessa
+  connessione, e solo dopo il `true` l'hook manda la seconda riga con il materiale (già tagliato a
+  2000/200 caratteri, con `truncated`). Il testo non passa mai sul socket senza il consenso doppio.
+- **Claude Code**: `Stop` → `last-message` con `last_assistant_message`; `TaskCreated` → compito
+  `pending`, `TaskCompleted` → `completed` (lo stesso `task_id` aggiorna la voce; compiti di teammate e
+  subagenti compresi, al più 50, i più recenti, con `truncated`). Claude Code non ha un hook per il
+  passaggio a `in_progress`: la lista dice `pending` e `completed`. `hooks install` aggiunge i due hook
+  `TaskCreated`/`TaskCompleted` (idempotente; su un host con gli hook della 0.10.0 li aggiunge e lo
+  dice, `hooks remove` li toglie); la capacità `hooks` resta sui sette eventi di base, quindi un host
+  aggiornato NON perde le card: `last-message` funziona subito (lo `Stop` c'è già), i compiti arrivano
+  dopo un nuovo `hooks install`. Il `prompt` di `UserPromptSubmit` non si legge e non si manda, nemmeno
+  col consenso (A7 decisione 5).
+- **Codex**: `plan` dal rollout (`source: rollout`): a `Stop` e `PostToolUse` l'hook passa il solo
+  `transcript_path`; il connettore legge la coda del file (256 KiB) **solo sotto
+  `$CODEX_HOME/sessions`** (percorso reale, niente symlink verso fuori) e prende l'ultimo `update_plan`
+  (`response_item` `function_call`, o `event_msg` `plan_update` se persistito). `turn/plan/updated`
+  dell'app-server non è raggiungibile per le sessioni della TUI (Fase 0 §3.3).
+- **OpenCode: resoconto rinviato** (lotto L1b): in 2.4.x il todo è un tool sperimentale dietro
+  `experimental.todo`, spento di default in ogni build, e la rotta `GET /session/:id/todo` non è provata
+  viva; OpenCode resta al solo stato (`local-api` per i permessi, come oggi).
+- **Tetti**: `data` ≤ 4 KiB per evento (taglio per rune, `truncated: true`), al più un `agent.summary`
+  ogni 2 s per (sessione, kind) con coalescenza, una sola lista per sessione, cancellata a `SessionEnd`
+  e quando la sessione tmux sparisce. Nei log solo sessione, kind, conteggi e byte: mai il testo.
+- **`permissionMode` in `agent.state`** (A7 punto 3, `TD-MT-MODALITA-PERMESSI-IN-APP`): la modalità di
+  Claude Code letta dall'hook, normalizzata (`manual` → `default`, fuori enum = assente), sticky per
+  sessione (un evento che non la porta non la perde); un cambio di modalità a stato uguale è una
+  transizione; il livello generico non la manda.
+- Banco: `mt-fakeserver -summary` mette `summary: true` nel `welcome`; lo status-file conta gli
+  `agent.summary` e descrive l'ultimo (sessione, agente, kind, voci, byte, troncato), mai il testo.
+- Test: `internal/protocol` (tetti, `allOf` text↔items, enum e massimi letti dagli schemi 0.14.0),
+  `internal/agents` (registro, coalescenza, cancellazione, rollout di Codex, «niente testo senza
+  consenso» sul socket vero, hook dei compiti nell'installer), `cmd/monsterterminal-connector`
+  (sequenza reale in-process con i payload della doc degli hook dell'8/12/2026 e il fakeserver con
+  `welcome.summary`). I payload veri di Claude Code 2.1.33x si confrontano nel collaudo L4.
 
 ## v0.10.0 — non datata (consenso del dialogo d'installazione, ADR 0410 A6)
 

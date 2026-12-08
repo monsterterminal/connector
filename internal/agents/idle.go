@@ -75,7 +75,7 @@ func ListActivity(ctx context.Context, tmux, socket string) []SessionActivity {
 	if err != nil {
 		return nil
 	}
-	var res []SessionActivity
+	res := []SessionActivity{} // non nil: «letto, nessuna sessione» è diverso da «tmux non risponde»
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		name, at, ok := strings.Cut(line, "\t")
 		if !ok || !protocol.IsSessionName(name) {
@@ -90,9 +90,34 @@ func ListActivity(ctx context.Context, tmux, socket string) []SessionActivity {
 	return res
 }
 
-// CheckIdle applica una lettura dell'attività: la logica del timer, senza tmux né attese.
+// CheckIdle applica una lettura dell'attività: la logica del timer, senza tmux né attese. Con una
+// lettura riuscita (sessions non nil) le sessioni che non ci sono più si dimenticano: stato, modalità
+// e resoconto (ADR 0410 A7: la lista dei compiti si cancella con la sessione). Con nil (tmux non ha
+// risposto) non si dimentica nulla.
 func (t *Tracker) CheckIdle(sessions []SessionActivity, th *Thresholds, adapterQuiet time.Duration) error {
 	now := t.now()
+	if sessions != nil {
+		alive := map[string]bool{}
+		for _, s := range sessions {
+			alive[s.Name] = true
+		}
+		var gone []string
+		t.mu.Lock()
+		for name := range t.last {
+			if !alive[name] {
+				gone = append(gone, name)
+				delete(t.last, name)
+				delete(t.adapterSeen, name)
+				delete(t.modes, name)
+			}
+		}
+		t.mu.Unlock()
+		if t.Summaries != nil {
+			for _, name := range gone {
+				t.Summaries.Forget(name)
+			}
+		}
+	}
 	for _, s := range sessions {
 		if t.adapterActiveSince(s.Name, now.Add(-adapterQuiet)) {
 			continue // la sessione la segue un adattatore

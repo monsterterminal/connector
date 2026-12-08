@@ -117,12 +117,105 @@ var (
 	WaitingForAll = []string{WaitPermission, WaitQuestion, WaitUnknown}
 )
 
-// AgentState è il data di agent.state. WaitingFor e RequestID solo con attende-input.
+// AgentState è il data di agent.state. WaitingFor e RequestID solo con attende-input. PermissionMode
+// (dalla 0.14.0, ADR 0410 A7 punto 3) è la modalità dei permessi di Claude Code letta dall'hook, già
+// normalizzata (NormalizePermissionMode); il livello generico non la manda.
 type AgentState struct {
-	Session    string `json:"session"`
-	Agent      string `json:"agent"`
-	State      string `json:"state"`
-	Source     string `json:"source"`
-	WaitingFor string `json:"waitingFor,omitempty"`
-	RequestID  string `json:"requestId,omitempty"`
+	Session        string `json:"session"`
+	Agent          string `json:"agent"`
+	State          string `json:"state"`
+	Source         string `json:"source"`
+	WaitingFor     string `json:"waitingFor,omitempty"`
+	RequestID      string `json:"requestId,omitempty"`
+	PermissionMode string `json:"permissionMode,omitempty"`
+}
+
+// Evento agent.summary (schemi 0.14.0, ADR 0410 A7, §1.8 «Testo con consenso», §2.17): compiti ed
+// esito di una sessione. È l'UNICO evento che porta testo del cliente, e il connettore lo emette solo
+// con summary=yes nel file dell'host E summary: true nel welcome dello spazio. L'oggetto è chiuso:
+// session, agent, kind, items, text, source, truncated. Nessun posto per l'output del terminale né per
+// il prompt dell'utente (vincolo F4.4).
+const KindAgentSummary = "agent.summary"
+
+// Kind del resoconto: lista dei compiti (Claude Code TaskCreated/TaskCompleted), ultimo messaggio
+// dell'agente (Claude Code Stop), piano (Codex update_plan).
+const (
+	SummaryTasks       = "tasks"
+	SummaryLastMessage = "last-message"
+	SummaryPlan        = "plan"
+)
+
+// Da dove viene il resoconto: hook dell'agente, API locale (OpenCode, lotto L1b), file di rollout (Codex).
+const (
+	SummarySourceHook    = "hook"
+	SummarySourceAPI     = "api"
+	SummarySourceRollout = "rollout"
+)
+
+// Stato di un compito o di un passo del piano.
+const (
+	ItemPending    = "pending"
+	ItemInProgress = "in_progress"
+	ItemCompleted  = "completed"
+)
+
+// Enum dello schema events/agent.summary.json, nello stesso ordine.
+var (
+	SummaryKinds   = []string{SummaryTasks, SummaryLastMessage, SummaryPlan}
+	SummarySources = []string{SummarySourceHook, SummarySourceAPI, SummarySourceRollout}
+	ItemStatuses   = []string{ItemPending, ItemInProgress, ItemCompleted}
+)
+
+// Massimi dei campi di agent.summary (events/agent.summary.json). Il tetto di 4 KiB sul data
+// serializzato (MaxEventDataBytes) prevale su questi: FitSummary taglia e lo dice con Truncated.
+const (
+	MaxSummaryItems      = 50
+	MaxSummaryTitleRunes = 200
+	MaxSummaryTextRunes  = 2000
+)
+
+// SummaryItem è un compito (tasks) o un passo del piano (plan).
+type SummaryItem struct {
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
+// AgentSummary è il data di agent.summary. Items solo con tasks e plan (anche vuoto: lo schema lo
+// vuole), Text solo con last-message; Truncated è sempre presente: il connettore sa sempre se ha
+// tagliato. La serializzazione segue il kind (MarshalJSON): mai items e text insieme.
+type AgentSummary struct {
+	Session   string        `json:"session"`
+	Agent     string        `json:"agent"`
+	Kind      string        `json:"kind"`
+	Items     []SummaryItem `json:"items"`
+	Text      string        `json:"text"`
+	Source    string        `json:"source"`
+	Truncated bool          `json:"truncated"`
+}
+
+// MarshalJSON scrive text con last-message e items (array, anche vuoto) con tasks e plan, come
+// l'allOf di events/agent.summary.json.
+func (s AgentSummary) MarshalJSON() ([]byte, error) {
+	if s.Kind == SummaryLastMessage {
+		return json.Marshal(struct {
+			Session   string `json:"session"`
+			Agent     string `json:"agent"`
+			Kind      string `json:"kind"`
+			Text      string `json:"text"`
+			Source    string `json:"source"`
+			Truncated bool   `json:"truncated"`
+		}{s.Session, s.Agent, s.Kind, s.Text, s.Source, s.Truncated})
+	}
+	items := s.Items
+	if items == nil {
+		items = []SummaryItem{}
+	}
+	return json.Marshal(struct {
+		Session   string        `json:"session"`
+		Agent     string        `json:"agent"`
+		Kind      string        `json:"kind"`
+		Items     []SummaryItem `json:"items"`
+		Source    string        `json:"source"`
+		Truncated bool          `json:"truncated"`
+	}{s.Session, s.Agent, s.Kind, items, s.Source, s.Truncated})
 }

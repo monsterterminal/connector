@@ -46,8 +46,14 @@ type HookMessage struct {
 	Kind      string              `json:"kind,omitempty"`
 	Questions []protocol.Question `json:"questions,omitempty"`
 	// PermissionMode (§1.21, «modalità dei permessi», 02/12/2026): il permission_mode di Claude Code
-	// per ogni evento che lo porta («default» per manual). Resta sul socket locale: non va al backend.
+	// per ogni evento che lo porta. Dalla 0.14.0 (ADR 0410 A7 punto 3) va anche al backend, in
+	// agent.state, normalizzato (manual → default) e sticky per sessione.
 	PermissionMode string `json:"permissionMode,omitempty"`
+	// SummaryOffer (ADR 0410 A7, piano L1 D1): l'hook HA materiale per il resoconto (ultimo messaggio,
+	// compito, rollout) e chiede se mandarlo. Il connettore risponde SummaryReply sulla stessa
+	// connessione; solo con «true» arriva la seconda riga (HookSummary). Il testo non passa mai sul
+	// socket senza il consenso doppio (§1.21 emendata l'8/12, A7).
+	SummaryOffer bool `json:"summaryOffer,omitempty"`
 }
 
 // Decision è la riga che il connettore scrive all'hook di permesso in attesa (§2.12): Behavior vuoto
@@ -159,7 +165,7 @@ type Appender interface {
 	Append(kind string, data any) (protocol.Event, error)
 }
 
-type key struct{ agent, state, waiting, requestID string }
+type key struct{ agent, state, waiting, requestID, mode string }
 
 // Transition è ciò che un osservatore vede a ogni stato scritto nel giornale.
 type Transition struct{ Session, Agent, State, WaitingFor, RequestID string }
@@ -174,10 +180,13 @@ type Tracker struct {
 	last        map[string]key
 	adapterSeen map[string]time.Time // ultimo stato da un adattatore, per escludere il timer generico
 	modeWarned  map[[2]string]bool   // (sessione, modalità) già segnalate nel log (§1.21)
+	modes       map[string]string    // modalità dei permessi per sessione, sticky (A7 punto 3, D5)
 	observers   []func(Transition)
 
 	// Permission, se presente, riceve le connessioni degli hook PermissionRequest (fetta 2).
 	Permission PermissionHandler
+	// Summaries, se presente, riceve il materiale del resoconto (ADR 0410 A7) e decide la stretta di mano.
+	Summaries *Summaries
 }
 
 // OnTransition registra un osservatore chiamato, fuori dal lock, a ogni stato scritto nel giornale.
@@ -195,7 +204,7 @@ func NewTracker(j Appender, now func() time.Time, log *slog.Logger) *Tracker {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Tracker{j: j, now: now, log: log, last: map[string]key{}, adapterSeen: map[string]time.Time{}, modeWarned: map[[2]string]bool{}}
+	return &Tracker{j: j, now: now, log: log, last: map[string]key{}, adapterSeen: map[string]time.Time{}, modeWarned: map[[2]string]bool{}, modes: map[string]string{}}
 }
 
 // Apply registra uno stato. Restituisce true se è una transizione (e quindi è stato scritto).
@@ -213,7 +222,11 @@ func (t *Tracker) ApplyRequest(session, agent, state, source, waitingFor, reques
 		waitingFor, requestID = "", ""
 	}
 	t.mu.Lock()
-	k := key{agent, state, waitingFor, requestID}
+	mode := ""
+	if agent != protocol.AgentGeneric {
+		mode = t.modes[session] // il livello generico non la manda (A7 punto 3)
+	}
+	k := key{agent, state, waitingFor, requestID, mode}
 	if source != protocol.SourceIdle {
 		t.adapterSeen[session] = t.now()
 	}
@@ -239,7 +252,7 @@ func (t *Tracker) ApplyRequest(session, agent, state, source, waitingFor, reques
 	obs := append([]func(Transition){}, t.observers...)
 	t.mu.Unlock()
 	_, err := t.j.Append(protocol.KindAgentState, protocol.AgentState{
-		Session: session, Agent: agent, State: state, Source: source, WaitingFor: waitingFor, RequestID: requestID,
+		Session: session, Agent: agent, State: state, Source: source, WaitingFor: waitingFor, RequestID: requestID, PermissionMode: mode,
 	})
 	if err != nil {
 		return true, err
@@ -285,9 +298,26 @@ func (t *Tracker) notePermissionMode(m HookMessage) {
 		"sessione", m.Session, "modalità", m.PermissionMode)
 }
 
-// HandleHook applica una riga del socket.
+// setMode registra la modalità dei permessi della sessione (sticky: un evento che non la porta non la
+// cancella), normalizzata al protocollo; un valore fuori enum si ignora.
+func (t *Tracker) setMode(m HookMessage) {
+	mode := protocol.NormalizePermissionMode(m.PermissionMode)
+	if mode == "" {
+		return
+	}
+	t.mu.Lock()
+	t.modes[m.Session] = mode
+	t.mu.Unlock()
+}
+
+// HandleHook applica una riga del socket. A SessionEnd il resoconto della sessione si cancella (A7:
+// «cancellata a session.ended»).
 func (t *Tracker) HandleHook(m HookMessage) error {
 	t.notePermissionMode(m)
+	t.setMode(m)
+	if m.Event == "SessionEnd" && t.Summaries != nil {
+		t.Summaries.Forget(m.Session)
+	}
 	state, waiting, ok := StateFor(m)
 	if !ok {
 		return nil
@@ -348,6 +378,7 @@ func (t *Tracker) serve(c net.Conn) {
 	}
 	if m.Event == "PermissionRequest" {
 		t.notePermissionMode(m)
+		t.setMode(m)
 		t.mu.Lock()
 		h := t.Permission
 		t.mu.Unlock()
@@ -364,6 +395,31 @@ func (t *Tracker) serve(c net.Conn) {
 	if err := t.HandleHook(m); err != nil {
 		t.log.Warn("stato dell'agente non registrato", "errore", err.Error())
 	}
+	if !m.SummaryOffer {
+		return
+	}
+	// Stretta di mano del resoconto (ADR 0410 A7, D1): «sì» solo con il consenso doppio; il testo
+	// arriva come seconda riga solo dopo il sì. Senza consenso l'hook esce e il testo muore con lui.
+	want := t.Summaries != nil && t.Summaries.Wanted() && Offers(m.AgentID(), m.Event)
+	raw, _ := json.Marshal(SummaryReply{Summary: want})
+	if _, err := c.Write(append(raw, '\n')); err != nil {
+		return
+	}
+	if !want {
+		if t.Summaries != nil && !t.Summaries.Wanted() {
+			t.Summaries.NoteOff(m.Session) // il motivo è il consenso; un'offerta su un evento che non ne porta tace
+		}
+		return
+	}
+	if !sc.Scan() {
+		return
+	}
+	var h HookSummary
+	if err := protocol.DecodeStrict(sc.Bytes(), &h); err != nil {
+		t.log.Warn("riga del resoconto non valida, scartata")
+		return
+	}
+	t.Summaries.Handle(m, h)
 }
 
 // Ask manda un hook di permesso al connettore attivo e aspetta la sua decisione (§2.12): la

@@ -13,9 +13,18 @@ import (
 	"github.com/monsterterminal/connector/internal/protocol"
 )
 
-// HookEvents sono gli eventi di Claude Code che l'adattatore ascolta (spec §1.21; PermissionRequest
-// e PostToolUse dalla fetta 2, §2.12).
-var HookEvents = []string{"UserPromptSubmit", "Notification", "PermissionRequest", "PostToolUse", "Stop", "StopFailure", "SessionEnd"}
+// HookEvents sono gli eventi di Claude Code che l'adattatore ascolta e che hooks install scrive (spec
+// §1.21; PermissionRequest e PostToolUse dalla fetta 2, §2.12; TaskCreated e TaskCompleted dalla
+// 0.11.0 per il resoconto, ADR 0410 A7).
+var HookEvents = []string{"UserPromptSubmit", "Notification", "PermissionRequest", "PostToolUse", "Stop", "StopFailure", "SessionEnd", "TaskCreated", "TaskCompleted"}
+
+// baseHookEvents sono gli eventi che bastano per la capacità `hooks` (richieste alla card, stati): un
+// host con gli hook della 0.10.0 li ha tutti e resta `hooks` anche dopo l'aggiornamento (piano L1 D4).
+var baseHookEvents = HookEvents[:7]
+
+// SummaryHookEvents sono gli hook dei compiti (ADR 0410 A7): senza, il resoconto porta solo
+// l'ultimo messaggio (Stop è di base); hooks install li aggiunge a un'installazione precedente.
+var SummaryHookEvents = HookEvents[7:]
 
 // CodexHookEvents sono gli eventi di Codex CLI 0.172.0 che l'adattatore ascolta (spec §1.23 punto 5):
 // quelli che Codex emette davvero (`hooks/src/lib.rs` al tag rust-v0.172.0), più Interrupt (turno
@@ -68,6 +77,15 @@ func hookEventsFor(agent string) []string {
 		return CodexHookEvents
 	}
 	return nil
+}
+
+// requiredEventsFor sono gli eventi che devono esserci perché l'adattatore valga (capacità `hooks`):
+// per Claude Code i sette di base, per Codex tutti.
+func requiredEventsFor(agent string) []string {
+	if agent == protocol.AgentClaude {
+		return baseHookEvents
+	}
+	return hookEventsFor(agent)
 }
 
 // FindClaude cerca Claude Code sull'host: nel PATH, poi nei percorsi d'installazione più comuni.
@@ -231,7 +249,15 @@ func Installed(path string) bool { return InstalledFor(protocol.AgentClaude, pat
 // (`hooks.json`) ha la stessa forma di `settings.json#hooks`: evento → gruppi → handler (sorgenti
 // 0.172.0, `protocol/src/hooks.rs` MatcherGroup e HookHandlerConfig).
 func InstalledFor(agent, path string) bool {
-	events := hookEventsFor(agent)
+	return eventsInstalled(requiredEventsFor(agent), path)
+}
+
+// SummaryHooksInstalled dice se nel file di Claude Code ci sono anche gli hook dei compiti (ADR 0410
+// A7): se no, il resoconto della sessione porta solo l'ultimo messaggio finché non si rilancia
+// hooks install.
+func SummaryHooksInstalled(path string) bool { return eventsInstalled(SummaryHookEvents, path) }
+
+func eventsInstalled(events []string, path string) bool {
 	if events == nil {
 		return false
 	}

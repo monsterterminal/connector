@@ -12,14 +12,14 @@ import (
 
 func TestCapabilityHooksConSoloOpenCode(t *testing.T) {
 	a := app{home: func() (string, error) { return t.TempDir(), nil }, getenv: func(string) string { return "" }} // nessun hook installato
-	if got := a.capabilities(false, false); len(got) != 1 || got[0] != "auto-update" {
+	if got := a.capabilities(false, false, false); len(got) != 1 || got[0] != "auto-update" {
 		t.Fatalf("senza adattatori: %v", got)
 	}
-	if got := a.capabilities(true, true); len(got) != 3 || got[0] != "hooks" || got[1] != protocol.CapabilityCatalogInstall || got[2] != "auto-update" {
+	if got := a.capabilities(true, true, false); len(got) != 3 || got[0] != "hooks" || got[1] != protocol.CapabilityCatalogInstall || got[2] != "auto-update" {
 		t.Fatalf("con OpenCode raggiungibile: %v", got)
 	}
 	a.home = func() (string, error) { return "", errors.New("niente home") }
-	if got := a.capabilities(false, true); len(got) != 2 || got[0] != "hooks" {
+	if got := a.capabilities(false, true, false); len(got) != 2 || got[0] != "hooks" {
 		t.Fatalf("senza home ma con OpenCode: %v", got)
 	}
 }

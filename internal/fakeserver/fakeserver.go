@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -132,6 +133,7 @@ type Server struct {
 	offer       *Offer // risposta a update.check; nil = update.none
 	autoUpdate  *bool  // autoUpdate di host-config in welcome e config.update; nil = assente
 	codexWait   *int   // codexHookWaitSeconds di host-config (0.12.0); nil = assente (60 s)
+	summary     bool   // welcome.summary (0.14.0, ADR 0410 A7): il consenso dello spazio al resoconto
 	updateNones int
 }
 
@@ -714,9 +716,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "hello non valido")
 		return
 	}
+	s.mu.Lock()
+	summaryOn := s.summary
+	s.mu.Unlock()
 	welcome := protocol.Welcome{
 		HostID: h.id, Protocol: protocol.Version, ServerTime: protocol.Timestamp(time.Now()),
-		Config: s.hostConfig(),
+		Config: s.hostConfig(), Summary: summaryOn,
 	}
 	send := func(typ, re string, body any) error {
 		frame, _, _ := protocol.Encode(typ, re, body, time.Now())
@@ -901,6 +906,61 @@ func (s *Server) hostConfig() protocol.HostConfig {
 	cw := s.codexWait
 	s.mu.Unlock()
 	return protocol.HostConfig{DefaultIdleThresholdSeconds: 300, SessionIdleThresholds: map[string]int{}, MaxChannels: s.maxChannels(), AutoUpdate: au, CodexHookWaitSeconds: cw}
+}
+
+// SetSummary imposta welcome.summary (0.14.0, ADR 0410 A7): il consenso dello spazio al resoconto, per
+// i welcome futuri (il backend lo dice solo nel welcome; chi lo cambia fa ricollegare l'host).
+func (s *Server) SetSummary(on bool) {
+	s.mu.Lock()
+	s.summary = on
+	s.mu.Unlock()
+}
+
+// SummaryMeta è ciò che il banco tiene di un agent.summary: MAI items né text (il banco non è il DB
+// del backend e il testo del cliente non deve finire nello status-file).
+type SummaryMeta struct {
+	Session   string `json:"session"`
+	Agent     string `json:"agent"`
+	Kind      string `json:"kind"`
+	Items     int    `json:"items"`
+	TextRunes int    `json:"textRunes"`
+	Bytes     int    `json:"bytes"`
+	Truncated bool   `json:"truncated"`
+}
+
+// Summaries sono gli agent.summary ricevuti dall'host, decodificati.
+func (s *Server) Summaries(hostID string) []protocol.AgentSummary {
+	var out []protocol.AgentSummary
+	for _, ev := range s.Events(hostID) {
+		if ev.Kind != protocol.KindAgentSummary {
+			continue
+		}
+		var a protocol.AgentSummary
+		if json.Unmarshal(ev.Data, &a) == nil {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// SummaryStats conta gli agent.summary di tutti gli host e descrive l'ultimo, senza testo.
+func (s *Server) SummaryStats() (count int, last *SummaryMeta) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.hosts {
+		for _, ev := range h.events {
+			if ev.Kind != protocol.KindAgentSummary {
+				continue
+			}
+			count++
+			var a protocol.AgentSummary
+			if json.Unmarshal(ev.Data, &a) != nil {
+				continue
+			}
+			last = &SummaryMeta{Session: a.Session, Agent: a.Agent, Kind: a.Kind, Items: len(a.Items), TextRunes: utf8.RuneCountInString(a.Text), Bytes: len(ev.Data), Truncated: a.Truncated}
+		}
+	}
+	return count, last
 }
 
 // SetCodexHookWait imposta codexHookWaitSeconds (0.12.0, §1.11) per i welcome futuri e lo manda subito

@@ -102,7 +102,7 @@ func TestCorrispondenzaConGliSchemi(t *testing.T) {
 		value  any
 	}{
 		{"messages/connector-to-backend/hello.json", Hello{}},
-		{"messages/backend-to-connector/welcome.json", Welcome{}},
+		{"messages/backend-to-connector/welcome.json", Welcome{Summary: true}},
 		{"messages/backend-to-connector/config.update.json", ConfigUpdate{}},
 		{"messages/connector-to-backend/error.json", nil}, // corpo = errorBody, verificato sotto
 		{"objects/host-config.json", HostConfig{AutoUpdate: new(bool), CodexHookWaitSeconds: new(int)}},
@@ -110,7 +110,7 @@ func TestCorrispondenzaConGliSchemi(t *testing.T) {
 		{"messages/backend-to-connector/events.ack.json", EventsAck{}},
 		{"events/connector.restarted.json", ConnectorRestarted{}},
 		{"events/journal.truncated.json", JournalTruncated{}},
-		{"events/agent.state.json", AgentState{WaitingFor: "x", RequestID: "x"}},
+		{"events/agent.state.json", AgentState{WaitingFor: "x", RequestID: "x", PermissionMode: "x"}},
 		{"messages/backend-to-connector/session.open.json", SessionOpen{FitToPane: true, FitRows: FitRowsClient}},
 		{"messages/backend-to-connector/session.resize.json", SessionResize{}},
 		{"messages/backend-to-connector/session.close.json", SessionClose{}},
@@ -255,7 +255,7 @@ func TestCorrispondenzaConGliSchemi(t *testing.T) {
 	if defs["signature"].(map[string]any)["pattern"].(string) != signatureRE.String() {
 		t.Errorf("forma della firma: schema %v, Go %s", defs["signature"], signatureRE)
 	}
-	if Version != 1 || SchemaVersion != "0.13.0" {
+	if Version != 1 || SchemaVersion != "0.14.0" {
 		t.Errorf("versioni inattese: protocollo %d, schemi %s", Version, SchemaVersion)
 	}
 }

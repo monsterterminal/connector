@@ -91,6 +91,10 @@ type status struct {
 	CatalogResults   []protocol.CatalogInstallResult   `json:"catalogResults"`
 	CatalogInstalled []protocol.CatalogInstalled       `json:"catalogInstalled"`
 	CommandsRun      int                               `json:"commandsRun"`
+	// Resoconto (ADR 0410 A7): quanti agent.summary sono arrivati e com'era l'ultimo — sessione, agente,
+	// kind, conteggi e byte. MAI items né text: il testo del cliente non finisce nello status-file.
+	AgentSummaries int                     `json:"agentSummaries"`
+	LastSummary    *fakeserver.SummaryMeta `json:"lastSummary,omitempty"`
 }
 
 // command è un file di comando del banco (-command-dir).
@@ -121,6 +125,7 @@ func run(args []string) int {
 	otherTokens := fs.Int("other-tokens", 0, "token di installazione di un ALTRO spazio di lavoro (ADR 0409 A2)")
 	otherTokenFile := fs.String("other-token-file", "", "file 0600 dei token dell'altro spazio (obbligatorio con -other-tokens)")
 	commandDir := fs.String("command-dir", "", "cartella dei file di comando del banco (aggiornamento automatico)")
+	summary := fs.Bool("summary", false, "welcome.summary: lo spazio di lavoro ha acceso il Resoconto (schemi 0.14.0, ADR 0410 A7); il connettore emette agent.summary solo con questo E summary=yes nel suo file")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -145,6 +150,7 @@ func run(args []string) int {
 
 	s := fakeserver.NewDetached()
 	s.PingInterval = 20 * time.Second
+	s.SetSummary(*summary)
 	w := &statusWriter{path: *statusFile, s: s}
 	w.st.TokensMinted = *tokens
 	s.Notify = w.onEvent
@@ -390,6 +396,7 @@ func (w *statusWriter) write() error {
 	if w.st.CatalogInstalled = w.s.CatalogInstalled(); w.st.CatalogInstalled == nil {
 		w.st.CatalogInstalled = []protocol.CatalogInstalled{}
 	}
+	w.st.AgentSummaries, w.st.LastSummary = w.s.SummaryStats()
 	w.st.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	if w.path == "" {
 		return nil

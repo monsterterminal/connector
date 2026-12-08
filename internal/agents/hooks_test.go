@@ -267,10 +267,18 @@ func TestModalitaPermessiWarnNelTracker(t *testing.T) {
 	if strings.Contains(out, "modalità default") || strings.Contains(out, "modalità acceptEdits") {
 		t.Errorf("WARN per una modalità che chiede:\n%s", out)
 	}
-	// Gli stati sono quelli di sempre: il campo non entra nel giornale.
-	raw, _ := json.Marshal(j.all())
-	if strings.Contains(string(raw), "auto") || strings.Contains(string(raw), "ermission") {
-		t.Fatalf("modalità nel giornale: %s", raw)
+	// Dalla 0.14.0 (ADR 0410 A7 punto 3) la modalità entra in agent.state, sticky per sessione, e un
+	// cambio di modalità a stato uguale è una transizione (piano L1 D5): sette stati, sette modalità.
+	got := j.all()
+	want := []string{"default", "auto", "auto", "auto", "dontAsk", "auto", "acceptEdits"}
+	if len(got) != len(want) {
+		raw, _ := json.Marshal(got)
+		t.Fatalf("%d stati, attesi %d: %s", len(got), len(want), raw)
+	}
+	for i, w := range want {
+		if got[i].PermissionMode != w {
+			t.Errorf("stato %d: modalità %q, attesa %q", i, got[i].PermissionMode, w)
+		}
 	}
 }
 
@@ -287,5 +295,67 @@ func TestModalitaPermessiRigaDelSocket(t *testing.T) {
 	var m HookMessage
 	if err := protocol.DecodeStrict([]byte(`{"event":"Stop","session":"s","permissionMode":"auto"}`), &m); err != nil || m.PermissionMode != "auto" {
 		t.Fatalf("decodifica stretta: %+v %v", m, err)
+	}
+}
+
+// ADR 0410 A7, piano L1 D4: un'installazione della 0.10.0 (i sette eventi di base) vale ancora per
+// la capacità `hooks`; hooks install aggiunge SOLO i due hook dei compiti (backup, altro intatto);
+// SummaryHooksInstalled li riconosce; Remove toglie anche quelli; Codex non ha eventi dei compiti.
+func TestHookDeiCompitiAggiuntiAUnaInstallazionePrecedente(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	bin, state := "/usr/local/bin/monsterterminal-connector", "/var/lib/monsterterminal"
+	// Il file come lo scriveva la 0.10.0: solo i sette eventi di base, più una chiave dell'utente.
+	hm := map[string]any{}
+	for _, ev := range baseHookEvents {
+		cmd, _ := HookCommand(bin, state, ev)
+		hm[ev] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": cmd, "timeout": HookTimeout(ev)}}}}
+	}
+	raw, _ := json.Marshal(map[string]any{"hooks": hm, "permissions": map[string]any{"defaultMode": "default"}, "theme": "dark"})
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !InstalledFor(protocol.AgentClaude, path) || !Installed(path) {
+		t.Fatal("i sette di base devono bastare per la capacità hooks")
+	}
+	if SummaryHooksInstalled(path) {
+		t.Fatal("hook dei compiti dichiarati presenti")
+	}
+	if len(HookEvents) != 9 || len(baseHookEvents) != 7 || len(SummaryHookEvents) != 2 || SummaryHookEvents[0] != "TaskCreated" || SummaryHookEvents[1] != "TaskCompleted" {
+		t.Fatalf("eventi: %v / %v / %v", HookEvents, baseHookEvents, SummaryHookEvents)
+	}
+	res, err := InstallResultFor(protocol.AgentClaude, path, bin, state, time.Now())
+	if err != nil || !res.Changed || res.Backup == "" || res.ModeSet {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if !SummaryHooksInstalled(path) || !InstalledFor(protocol.AgentClaude, path) {
+		t.Fatal("hook dei compiti non installati")
+	}
+	m, _, _ := readSettings(path)
+	got, _ := hooksMap(m)
+	if len(got) != 9 || m["theme"] != "dark" {
+		t.Fatalf("hook %d, theme %v", len(got), m["theme"])
+	}
+	for _, ev := range SummaryHookEvents {
+		list := got[ev].([]any)
+		cmd := list[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
+		if cmd != bin+" hook -state-dir "+state+" "+ev || list[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["timeout"].(float64) != float64(hookTimeoutSeconds) {
+			t.Fatalf("%s: %v", ev, list)
+		}
+	}
+	// Idempotente; Remove toglie tutto.
+	if res, err := InstallResultFor(protocol.AgentClaude, path, bin, state, time.Now()); err != nil || res.Changed {
+		t.Fatalf("seconda install: %+v %v", res, err)
+	}
+	if changed, _, err := Remove(path, time.Now()); err != nil || !changed || InstalledFor(protocol.AgentClaude, path) || SummaryHooksInstalled(path) {
+		t.Fatalf("remove: %v %v", changed, err)
+	}
+	for _, ev := range CodexHookEvents {
+		if ev == "TaskCreated" || ev == "TaskCompleted" {
+			t.Fatal("Codex non ha gli hook dei compiti")
+		}
+	}
+	if InstalledFor(protocol.AgentCodex, path) || SummaryHooksInstalled(filepath.Join(dir, "manca.json")) {
+		t.Fatal("falsi positivi")
 	}
 }
