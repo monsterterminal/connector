@@ -428,6 +428,7 @@ cmd_install() {
 	assert "/var/lib/monsterterminal 0700 monsterterminal" hx_sh 'test "$(stat -c "%a %U" /var/lib/monsterterminal)" = "700 monsterterminal"'
 	assert "/var/lib/monsterterminal/host-token 0600 monsterterminal, mth_…" hx_sh 'test "$(stat -c "%a %U" /var/lib/monsterterminal/host-token)" = "600 monsterterminal" && grep -q "^mth_" /var/lib/monsterterminal/host-token'
 	assert "unit /etc/systemd/system/monsterterminal-connector.service 0644 con User=monsterterminal" hx_sh 'test "$(stat -c %a /etc/systemd/system/monsterterminal-connector.service)" = 644 && grep -q "^User=monsterterminal$" /etc/systemd/system/monsterterminal-connector.service'
+	assert "needrestart: /etc/needrestart/conf.d/monsterterminal-connector.conf 0644 root, servizio escluso" hx_sh 'test "$(stat -c "%a %U" /etc/needrestart/conf.d/monsterterminal-connector.conf)" = "644 root" && grep -qF "\$nrconf{override_rc}{qr(^monsterterminal-connector\\.service\$)} = 0;" /etc/needrestart/conf.d/monsterterminal-connector.conf'
 
 	step "B3 — servizio attivo, collegato al backend finto"
 	assert "systemctl is-active monsterterminal-connector = active" hx_sh 'test "$(systemctl is-active monsterterminal-connector)" = active'
@@ -621,6 +622,7 @@ cmd_uninstall() {
 	assert "servizio non attivo e non abilitato" hx_sh '! systemctl is-active --quiet monsterterminal-connector && ! systemctl is-enabled --quiet monsterterminal-connector 2>/dev/null'
 	assert "binario assente" hx_sh '! test -e /usr/local/bin/monsterterminal-connector'
 	assert "/etc/monsterterminal assente" hx_sh '! test -e /etc/monsterterminal'
+	assert "file di needrestart assente" hx_sh '! test -e /etc/needrestart/conf.d/monsterterminal-connector.conf'
 	assert "/var/lib/monsterterminal assente (--purge)" hx_sh '! test -e /var/lib/monsterterminal'
 	assert "nessun processo del connettore" hx_sh '! pgrep -f "^/usr/local/bin/monsterterminal-connector run" >/dev/null'
 	assert "l'utente monsterterminal resta e lo script lo dice con il comando userdel" \

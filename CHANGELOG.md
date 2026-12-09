@@ -52,6 +52,15 @@ accetta la 0.14.0 è su `main` (e in produzione) PRIMA del tag v0.11.0.
   Claude Code letta dall'hook, normalizzata (`manual` → `default`, fuori enum = assente), sticky per
   sessione (un evento che non la porta non la perde); un cambio di modalità a stato uguale è una
   transizione; il livello generico non la manda.
+- **`install.sh` esclude il servizio dai riavvii di `needrestart`**: scrive
+  `/etc/needrestart/conf.d/monsterterminal-connector.conf` (`0644`, scrittura atomica, sempre, anche
+  senza `needrestart` installato) con la sola chiave `$nrconf{override_rc}{qr(^monsterterminal-connector\.service$)} = 0`;
+  `--dry-run` la mostra, `--uninstall` (anche `--purge`) la toglie. Il 9/12/2026, su un host di prova,
+  `unattended-upgrades` ha installato sei pacchetti in transazioni separate e `needrestart` 3.11 ha
+  riavviato il connettore dopo ciascuna: sei riavvii puliti in 39 s, ognuno con ~4 s di scollegamento,
+  per un binario Go statico che non usa le librerie aggiornate. Gli host già installati lo prendono
+  rilanciando `install.sh` (l'aggiornamento automatico non lo scrive). Test in `packaging/install_test.sh`
+  (resa, lettura in Perl come la fa `needrestart`, dry-run, idempotenza, `--uninstall`) e nel banco.
 - Banco: `mt-fakeserver -summary` mette `summary: true` nel `welcome`; lo status-file conta gli
   `agent.summary` e descrive l'ultimo (sessione, agente, kind, voci, byte, troncato), mai il testo.
 - Test: `internal/protocol` (tetti, `allOf` text↔items, enum e massimi letti dagli schemi 0.14.0),

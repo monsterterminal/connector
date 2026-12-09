@@ -259,6 +259,14 @@ monsterterminal` a mano se l'aveva creato lo script. Se la registrazione fallisc
 revocato o già usato: 401) il servizio non viene installato e restano binario e configurazione:
 basta rilanciare il comando con un token nuovo. Con una firma non valida non resta nulla.
 
+Lo script scrive anche `/etc/needrestart/conf.d/monsterterminal-connector.conf` (`0644`), con la sola
+regola `$nrconf{override_rc}{qr(^monsterterminal-connector\.service$)} = 0;`: `needrestart`
+(Debian/Ubuntu) non riavvia più il servizio dopo ogni aggiornamento automatico delle librerie, inutile
+per un binario Go statico (su un host di prova, il 9/12/2026, sei riavvii in 39 secondi). Lo scrive
+anche se `needrestart` non è installato, così vale se arriva dopo; `--uninstall` lo toglie. Su un host
+installato prima della v0.11.0 basta rilanciare il comando di installazione, oppure a mano:
+`printf '%s\n' '$nrconf{override_rc}{qr(^monsterterminal-connector\.service$)} = 0;' | sudo tee /etc/needrestart/conf.d/monsterterminal-connector.conf`.
+
 `connector.conf` è una riga `chiave=valore` per impostazione (`auto_update`, `catalog_install`,
 `summary` con `yes`/`no`; `user`, `server`, `installed_version` informative), commenti con `#`. `run`
 lo legge all'avvio (`-config FILE`, default quel percorso) e riporta le scelte in `hello` (§1.11): il
