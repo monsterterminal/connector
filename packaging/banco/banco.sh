@@ -769,8 +769,11 @@ cmd_update() {
 	step "U2 — il backend finto spinge update.available v$UPD1 (firmato con la chiave del banco)"
 	local pid_before
 	pid_before=$(hx systemctl show -p MainPID --value monsterterminal-connector)
+	# Un host installato prima della v0.11.0 non ha il file di needrestart: lo scrive l'updater root.
+	hx rm -f /etc/needrestart/conf.d/monsterterminal-connector.conf
 	push_manifest "$GHDIR/v$UPD1/update-manifest-linux-$ARCH.json" "$KEYS/updates.key"
 	assert "binario sostituito con l'asset v$UPD1 entro 90 s (download, updater root, rename)" wait_binary "$sha1" 90
+	assert "needrestart: l'updater root ha riscritto /etc/needrestart/conf.d/monsterterminal-connector.conf 0644 root (host installati prima)" hx_sh 'f=/etc/needrestart/conf.d/monsterterminal-connector.conf; i=0; while [ $i -lt 10 ] && ! test -e "$f"; do i=$((i+1)); sleep 1; done; test "$(stat -c "%a %U" "$f")" = "644 root" && grep -qF "\$nrconf{override_rc}{qr(^monsterterminal-connector\\.service\$)} = 0;" "$f"'
 	assert ".prev presente = il binario di prima (v$BANCO_VERSION)" hx_sh "test \"\$(sha256sum /usr/local/bin/monsterterminal-connector.prev | cut -d' ' -f1)\" = $sha0"
 	assert "binario installato root 0755" hx_sh 'test "$(stat -c "%a %U" /usr/local/bin/monsterterminal-connector)" = "755 root"'
 	assert "cartella dell'updater /var/lib/monsterterminal-updater root 0700, FUORI dall'albero dell'utente (ADR 0438 A1)" hx_sh 'test "$(stat -c "%a %U" /var/lib/monsterterminal-updater)" = "700 root" && ! test -e /var/lib/monsterterminal/updater'

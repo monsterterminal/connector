@@ -264,7 +264,9 @@ regola `$nrconf{override_rc}{qr(^monsterterminal-connector\.service$)} = 0;`: `n
 (Debian/Ubuntu) non riavvia più il servizio dopo ogni aggiornamento automatico delle librerie, inutile
 per un binario Go statico (su un host di prova, il 9/12/2026, sei riavvii in 39 secondi). Lo scrive
 anche se `needrestart` non è installato, così vale se arriva dopo; `--uninstall` lo toglie. Su un host
-installato prima della v0.11.0 basta rilanciare il comando di installazione, oppure a mano:
+installato prima della v0.11.0 lo scrive l'aggiornamento automatico (l'updater root) al primo
+aggiornamento; con l'aggiornamento automatico spento basta rilanciare il comando di installazione,
+oppure a mano:
 `printf '%s\n' '$nrconf{override_rc}{qr(^monsterterminal-connector\.service$)} = 0;' | sudo tee /etc/needrestart/conf.d/monsterterminal-connector.conf`.
 
 `connector.conf` è una riga `chiave=valore` per impostazione (`auto_update`, `catalog_install`,

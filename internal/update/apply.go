@@ -58,6 +58,9 @@ type ApplyConfig struct {
 	// ConfigFile è il file delle scelte del cliente: auto_update = no ferma anche l'updater
 	// (D6 «assoluto»); vuoto = DefaultConfigFile. Un file illeggibile vale «spento».
 	ConfigFile string
+	// NeedrestartDir è la cartella dove l'updater riscrive il file di needrestart che esclude il
+	// servizio dai riavvii (PR #50); vuoto = DefaultNeedrestartDir. Solo i test la spostano.
+	NeedrestartDir string
 	// Binary è il percorso del binario installato (/usr/local/bin/monsterterminal-connector).
 	Binary string
 	// Running è la versione del binario che esegue apply-update: quella installata, nota buona.
@@ -115,6 +118,9 @@ func (c *ApplyConfig) defaults() error {
 	if c.ConfigFile == "" {
 		c.ConfigFile = DefaultConfigFile
 	}
+	if c.NeedrestartDir == "" {
+		c.NeedrestartDir = DefaultNeedrestartDir
+	}
 	return nil
 }
 
@@ -134,7 +140,8 @@ func (c *ApplyConfig) defaults() error {
 //     SHA-256, piattaforma, minProtocol e versione > Running; e lo SHA-256 della copia FINALE,
 //     quella scritta in <bin>.new, si confronta di nuovo col manifest prima della rinomina.
 //  6. Solo allora: <bin>.prev, <bin>.new root 0755 + rename atomico, pending.json e applied.json,
-//     timer di ritorno armato e servizio riavviato.
+//     timer di ritorno armato, file di needrestart riscritto (accessorio: un suo errore è solo un
+//     avviso) e servizio riavviato.
 //
 // Ogni rifiuto, anche per un guasto dell'updater stesso, scrive apply.rejected (versione, motivo) nella
 // cassetta: il connettore lo riporta come update.result failed (o skipped per host-config). Un binario
@@ -277,6 +284,17 @@ func Apply(cfg ApplyConfig) (err error) {
 		// nuovo non manderà `ok`, il timer farà il suo lavoro se davvero non si collega.
 		log.Error("applied.json non scritto", "errore", err.Error())
 	}
+	// Il file di needrestart (PR #50) si scrive anche qui, perché gli host installati prima della
+	// v0.11.0 non rieseguono install.sh: al primo aggiornamento la regola vale anche per loro. PRIMA
+	// del riavvio, così il servizio riparte con la regola già a posto. È un file accessorio: un errore
+	// NON fa fallire l'aggiornamento e NON provoca il ritorno (togliere un binario buono per un file
+	// di needrestart sarebbe peggio del male); si avvisa nel log e si continua.
+	nrFile := filepath.Join(cfg.NeedrestartDir, NeedrestartFile(ServiceName))
+	if changed, err := WriteNeedrestartConf(cfg.NeedrestartDir, ServiceName); err != nil {
+		log.Warn("file di needrestart non scritto: l'aggiornamento prosegue", "file", nrFile, "errore", err.Error())
+	} else if changed {
+		log.Info("file di needrestart scritto: il servizio è escluso dai riavvii automatici", "file", nrFile)
+	}
 	log.Info("binario installato, riavvio il servizio", "versione", m.Version, "binario", cfg.Binary)
 	if err := cfg.Systemctl("restart", ServiceName); err != nil {
 		log.Error("riavvio del servizio non riuscito: il timer di ritorno deciderà", "errore", err.Error())
@@ -339,7 +357,8 @@ func DecideRollback(pending, connected bool) RollbackAction {
 // pending.json; se il connettore nuovo ha scritto connected-<versione> toglie pending.json, .prev e
 // tutti i marcatori connected-* (anche quelli stantii) e ferma il timer; altrimenti rimette .prev al
 // posto del binario (rename atomico, modo 0755), scrive rolled-back.json (versione tentata, motivo
-// no-welcome) e riavvia il servizio. Tutto dai descrittori delle cartelle, mai dai percorsi.
+// no-welcome) e riavvia il servizio. Tutto dai descrittori delle cartelle, mai dai percorsi. Il file
+// di needrestart scritto da Apply non si tocca: vale per ogni versione.
 func RollbackCheck(cfg ApplyConfig) (RollbackAction, error) {
 	if err := cfg.defaults(); err != nil {
 		return RollbackNothing, err
