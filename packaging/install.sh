@@ -43,6 +43,10 @@ MT_ROLLBACK_SERVICE=$MT_UNIT_NAME-rollback.service
 # La cartella dell'updater sta FUORI dall'albero dell'utente del connettore (ADR 0438 A1): root 0700,
 # accanto a $MT_STATE e non sotto, così chi scrive in $MT_STATE non può scambiarla.
 MT_UPDATER_DIR=$MT_STATE-updater
+# needrestart (Debian/Ubuntu) riavvia i servizi dopo ogni aggiornamento delle librerie di sistema: al
+# connettore, binario Go statico, il riavvio non serve. La cartella si sovrascrive solo nei banchi.
+MT_NEEDRESTART_DIR=${MT_NEEDRESTART_DIR:-/etc/needrestart/conf.d}
+MT_NEEDRESTART_FILE=$MT_UNIT_NAME.conf
 # Attesa del ritorno (spec §1.10 punto 6): 5 minuti. MT_ROLLBACK_AFTER la accorcia SOLO nei banchi di
 # prova (per esempio 20s) e solo insieme a MT_BANCO=1: senza, lo script si ferma (parse_args).
 MT_ROLLBACK_AFTER=${MT_ROLLBACK_AFTER:-5min}
@@ -341,6 +345,22 @@ render_conf() {
 		"installed_version=$5"
 }
 
+# Il file di needrestart che esclude il servizio dai riavvii automatici. Sintassi da needrestart.conf
+# (liske/needrestart 3.x, anche /etc/needrestart/needrestart.conf del pacchetto): $nrconf{override_rc}
+# è un hash «regex sul nome dell'unità ⇒ 0|1», e 0 = non riavviare. Si aggiunge UNA chiave: assegnare
+# l'hash intero cancellerebbe le eccezioni del pacchetto (dbus, gdm, docker…). La regex è ancorata
+# sull'unità esatta, così non tocca le unità dell'updater e del ritorno.
+render_needrestart_conf() {
+	printf '%s\n' \
+		"# MonsterTerminal connector: needrestart non riavvia il servizio dopo gli aggiornamenti di sistema." \
+		"# Perché: è un binario Go statico e non usa le librerie aggiornate; ogni riavvio" \
+		"# interrompeva il collegamento per qualche secondo." \
+		"# Sintassi: \$nrconf{override_rc} di needrestart.conf (github.com/liske/needrestart, 3.x)," \
+		"# regex sul nome dell'unità => 0 (non riavviare)." \
+		"# Scritto da install.sh di MonsterTerminal: non modificare, --uninstall lo rimuove." \
+		"\$nrconf{override_rc}{qr(^$MT_UNIT_NAME\\.service\$)} = 0;"
+}
+
 # OpenSSL verifica una firma Ed25519 grezza solo dalla 3.0 (`pkeyutl -rawin`): la 1.1.1 di Ubuntu
 # 20.04 e Debian 11 conosce Ed25519 ma rifiuta l'opzione, e la verifica fallirebbe con un falso
 # «firma non valida». Si chiede la capacità, non il numero di versione.
@@ -604,8 +624,25 @@ write_unit() {
 	mv -f "$MT_UNIT_DIR/$1.new" "$MT_UNIT_DIR/$1"
 }
 
+# Scritto SEMPRE, anche se needrestart non c'è: deve valere anche se arriva dopo il connettore.
+# Stessa scrittura atomica delle unità; una reinstallazione riscrive lo stesso contenuto.
+install_needrestart_conf() {
+	f=$MT_NEEDRESTART_DIR/$MT_NEEDRESTART_FILE
+	msg "Escludo il servizio dai riavvii di needrestart ($f)"
+	if [ "$MT_DRY_RUN" = yes ]; then
+		msg "  [dry-run] $f (0644):"
+		render_needrestart_conf | sed 's/^/  [dry-run] /' >&2
+		return 0
+	fi
+	mkdir -p "$MT_NEEDRESTART_DIR"
+	render_needrestart_conf >"$f.new"
+	chmod 0644 "$f.new"
+	mv -f "$f.new" "$f"
+}
+
 install_service() {
 	msg "Installo il servizio $MT_UNIT_NAME e le unità dell'aggiornamento automatico"
+	install_needrestart_conf
 	if [ "$MT_ROLLBACK_AFTER" != 5min ]; then
 		msg "ATTENZIONE: MT_ROLLBACK_AFTER=$MT_ROLLBACK_AFTER, attesa del ritorno diversa dai 5 minuti: solo per i banchi di prova."
 	fi
@@ -655,6 +692,7 @@ summary() {
 	msg "  aggiornamenti:   $MT_AUTO_UPDATE   catalogo: $MT_CATALOG   ($MT_CONF)"
 	msg "  servizio:        systemctl status $MT_UNIT_NAME    log: journalctl -u $MT_UNIT_NAME -f"
 	msg "  aggiornamenti:   unità $MT_UPDATER_PATH (updater root, $MT_UPDATER_DIR) e $MT_ROLLBACK_TIMER (ritorno dopo $MT_ROLLBACK_AFTER)"
+	msg "  needrestart:     $MT_NEEDRESTART_DIR/$MT_NEEDRESTART_FILE (il servizio non si riavvia dopo gli aggiornamenti di sistema)"
 	msg "  disinstallare:   sh install.sh --uninstall   (poi revoca l'host dalla UI)"
 }
 
@@ -674,6 +712,7 @@ uninstall() {
 	fi
 	run systemctl daemon-reload
 	run rm -f "$MT_BIN" "$MT_BIN.prev" "$MT_BIN.new"
+	run rm -f "$MT_NEEDRESTART_DIR/$MT_NEEDRESTART_FILE" "$MT_NEEDRESTART_DIR/$MT_NEEDRESTART_FILE.new"
 	run rm -rf "$MT_ETC" "$MT_UPDATER_DIR"
 	if [ "$MT_PURGE" = yes ]; then
 		run rm -rf "$MT_STATE"

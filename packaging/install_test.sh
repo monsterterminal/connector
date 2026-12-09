@@ -270,7 +270,7 @@ check "main: download_release precede ensure_user" '[ "$(grep -n "^	download_rel
 # --- --dry-run: nessun effetto, e il token non compare mai nell'uscita ---
 # Lo script sorgente porta la chiave vera; `|| true` perché un die nel sottoshell deve far fallire le
 # prove qui sotto a voce alta, non uscire dalla suite in silenzio (set -e).
-out=$(MONSTERTERMINAL_INSTALL_TOKEN=mti_abcdefghijklmnop0123 sh -c '
+out=$(MONSTERTERMINAL_INSTALL_TOKEN=mti_abcdefghijklmnop0123 MT_NEEDRESTART_DIR="$tmp/nr-secco" sh -c '
 	MT_INSTALL_SOURCED=1; . "$1"; MT_VERSION=0.2.0
 	parse_args --dry-run --user "$(id -un)"
 	id() { echo 0; }
@@ -283,6 +283,59 @@ check "dry-run elenca i passi" 'printf "%s" "$out" | grep -q "\[dry-run\] instal
 check "dry-run mostra anche le unità dell’aggiornamento" 'printf "%s" "$out" | grep -q "\[dry-run\] PathExists=/var/lib/monsterterminal/update/apply.request" && printf "%s" "$out" | grep -q "\[dry-run\] OnActiveSec=5min"'
 check "dry-run non stampa il token" '! printf "%s" "$out" | grep -q "mti_"'
 check "dry-run non scrive il binario" '[ ! -e /usr/local/bin/monsterterminal-connector.new ]'
+
+# --- needrestart: il servizio escluso dai riavvii automatici. Corrispondenza: ADR 0409 D5 (il servizio
+# systemd lo scrive install.sh), README § «Installazione», verbale del 9/12/2026 (su un host di prova
+# unattended-upgrades + needrestart hanno riavviato il connettore sei volte in 39 s). Sintassi:
+# $nrconf{override_rc} di needrestart.conf (liske/needrestart 3.x), regex sull'unità ⇒ 0 = non riavviare.
+nr=$(render_needrestart_conf)
+nr_regola='$nrconf{override_rc}{qr(^monsterterminal-connector\.service$)} = 0;'
+check "needrestart: una sola regola, sull'unità esatta (regex ancorata), valore 0" '[ "$(printf "%s\n" "$nr" | grep -v "^#")" = "$nr_regola" ]'
+check "needrestart: aggiunge una chiave, non riassegna l'hash (restano le eccezioni del pacchetto)" '! printf "%s" "$nr" | grep -q "override_rc} *="'
+check "needrestart: il commento dice fonte, perché e «non modificare»" 'printf "%s" "$nr" | grep -q "liske/needrestart" && printf "%s" "$nr" | grep -q "Go statico" && printf "%s" "$nr" | grep -q "^# Scritto da install.sh di MonsterTerminal: non modificare, --uninstall lo rimuove.$"'
+# Il file letto come lo legge needrestart: eval Perl dopo needrestart.conf, poi la stessa scelta di
+# needrestart (prima regex che combacia, in ordine lessicale). Perl è essenziale su Debian/Ubuntu.
+printf '%s\n' "$nr" >"$tmp/nr.conf"
+nr_perl=$(perl -e '
+	my %nrconf = (override_rc => { qr(^dbus) => 0, qr(^docker) => 0 });
+	eval do { local (@ARGV, $/) = $ARGV[0]; <> };
+	die "conf non valida: $@" if $@;
+	for my $rc (qw(monsterterminal-connector.service monsterterminal-connector-updater.service
+			monsterterminal-connector-rollback.service altro-monsterterminal-connector.service
+			dbus.service nginx.service)) {
+		my $r = 1;
+		for my $re (sort keys %{$nrconf{override_rc}}) { next unless $rc =~ /$re/; $r = $nrconf{override_rc}{$re}; last }
+		print "$rc=$r ";
+	}
+	print scalar(keys %{$nrconf{override_rc}}), "\n";
+' "$tmp/nr.conf" 2>&1) || true
+check "needrestart (Perl): solo il connettore a 0; updater, ritorno e altri invariati; eccezioni del pacchetto intatte" '[ "$nr_perl" = "monsterterminal-connector.service=0 monsterterminal-connector-updater.service=1 monsterterminal-connector-rollback.service=1 altro-monsterterminal-connector.service=1 dbus.service=0 nginx.service=1 3" ]'
+check "needrestart: il dry-run mostra il file e la regola" 'printf "%s" "$out" | grep -q "\[dry-run\] $tmp/nr-secco/monsterterminal-connector.conf (0644):" && printf "%s" "$out" | grep -qF "[dry-run] $nr_regola"'
+check "needrestart: il dry-run non scrive nulla" '[ ! -e "$tmp/nr-secco" ]'
+nrdir=$tmp/nr/conf.d
+(MT_NEEDRESTART_DIR=$nrdir; MT_DRY_RUN=no; install_needrestart_conf) 2>/dev/null
+check "needrestart: scritto anche senza la cartella (needrestart installato dopo), 0644, col contenuto reso" '[ "$(stat -c %a "$nrdir/monsterterminal-connector.conf")" = 644 ] && [ "$(cat "$nrdir/monsterterminal-connector.conf")" = "$nr" ]'
+nr_prima=$(cksum <"$nrdir/monsterterminal-connector.conf")
+(MT_NEEDRESTART_DIR=$nrdir; MT_DRY_RUN=no; install_needrestart_conf) 2>/dev/null
+check "needrestart: la reinstallazione lo lascia identico, senza .new" '[ "$(cksum <"$nrdir/monsterterminal-connector.conf")" = "$nr_prima" ] && [ ! -e "$nrdir/monsterterminal-connector.conf.new" ] && [ "$(ls "$nrdir")" = monsterterminal-connector.conf ]'
+check "install_service scrive il file di needrestart" 'sed -n "/^install_service() {/,/^}/p" "$here/install.sh" | grep -q "^	install_needrestart_conf$"'
+# --uninstall con systemctl, root e percorsi finti: tocca solo $tmp.
+corsa_uninstall() {
+	sh -c '
+		MT_INSTALL_SOURCED=1; . "$1"
+		require_root() { :; }; systemctl() { :; }; getent() { return 1; }
+		f=$2/finto; MT_UNIT_DIR=$f/unit; MT_UNIT=$f/unit/x.service; MT_BIN=$f/bin/mt
+		MT_ETC=$f/etc; MT_UPDATER_DIR=$f/upd; MT_STATE=$f/state; MT_NEEDRESTART_DIR=$3
+		shift 3; parse_args --uninstall "$@"; uninstall
+	' sh "$here/install.sh" "$tmp" "$nrdir" "$@" 2>&1
+}
+nr_out=$(corsa_uninstall --dry-run) || true
+check "needrestart: --uninstall --dry-run dice che lo toglie e non lo toglie" 'printf "%s" "$nr_out" | grep -qF "[dry-run] rm -f $nrdir/monsterterminal-connector.conf" && [ -e "$nrdir/monsterterminal-connector.conf" ]'
+nr_out=$(corsa_uninstall) || true
+check "needrestart: --uninstall lo rimuove" '[ ! -e "$nrdir/monsterterminal-connector.conf" ]'
+(MT_NEEDRESTART_DIR=$nrdir; MT_DRY_RUN=no; install_needrestart_conf) 2>/dev/null
+nr_out=$(corsa_uninstall --purge) || true
+check "needrestart: --uninstall --purge lo rimuove" '[ ! -e "$nrdir/monsterterminal-connector.conf" ]'
 
 printf '\n%s prove, %s fallite\n' "$(grep -c '^check ' "$0")" "$fails"
 [ "$fails" = 0 ]
