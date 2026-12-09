@@ -73,7 +73,7 @@ func (a app) applyConfig(log *slog.Logger, stateDir, configFile, serviceUser str
 	}
 	return update.ApplyConfig{
 		StateDir: stateDir, ConfigFile: configFile, Binary: bin, Running: version, Key: a.updateKey,
-		UpdaterDir: a.updaterDir, TrustedBase: a.trustedBase, ServiceUID: serviceUID,
+		UpdaterDir: a.updaterDir, TrustedBase: a.trustedBase, NeedrestartDir: a.needrestartDir, ServiceUID: serviceUID,
 		Systemctl: a.systemctl, UID: uid, Logger: log, Now: a.now,
 	}, nil
 }

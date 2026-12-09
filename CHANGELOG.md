@@ -58,9 +58,14 @@ accetta la 0.14.0 è su `main` (e in produzione) PRIMA del tag v0.11.0.
   `--dry-run` la mostra, `--uninstall` (anche `--purge`) la toglie. Il 9/12/2026, su un host di prova,
   `unattended-upgrades` ha installato sei pacchetti in transazioni separate e `needrestart` 3.11 ha
   riavviato il connettore dopo ciascuna: sei riavvii puliti in 39 s, ognuno con ~4 s di scollegamento,
-  per un binario Go statico che non usa le librerie aggiornate. Gli host già installati lo prendono
-  rilanciando `install.sh` (l'aggiornamento automatico non lo scrive). Test in `packaging/install_test.sh`
+  per un binario Go statico che non usa le librerie aggiornate. Test in `packaging/install_test.sh`
   (resa, lettura in Perl come la fa `needrestart`, dry-run, idempotenza, `--uninstall`) e nel banco.
+- **Anche l'updater root lo scrive** al primo aggiornamento (`apply-update`, `internal/update`), così
+  vale per gli host installati prima: stesso contenuto byte per byte di `install.sh` (il test esegue
+  `render_needrestart_conf` e confronta), scrittura atomica `0644`, idempotente, dopo la rinomina del
+  binario e prima del riavvio del servizio. È un file accessorio: un errore nella scrittura è solo un
+  avviso nel log, non ferma l'aggiornamento e non provoca il ritorno; `rollback-check` non lo tocca.
+  Test in `internal/update` e nel passo `update` del banco (file tolto prima, riscritto dall'updater).
 - Banco: `mt-fakeserver -summary` mette `summary: true` nel `welcome`; lo status-file conta gli
   `agent.summary` e descrive l'ultimo (sessione, agente, kind, voci, byte, troncato), mai il testo.
 - Test: `internal/protocol` (tetti, `allOf` text↔items, enum e massimi letti dagli schemi 0.14.0),

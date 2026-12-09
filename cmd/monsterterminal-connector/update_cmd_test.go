@@ -91,6 +91,8 @@ func (h *updateHarness) app() app {
 	// La cartella dell'updater accanto a quella di stato, dentro la cartella del test (antenato fidato).
 	a.updaterDir = update.UpdaterDirFor(h.stateDir)
 	a.trustedBase = h.dir
+	// Il file di needrestart in una cartella del test, mai in /etc (anche se il test gira da root).
+	a.needrestartDir = filepath.Join(h.dir, "needrestart", "conf.d")
 	return a
 }
 
@@ -258,6 +260,11 @@ func TestApplyUpdateERollbackCheckDalComando(t *testing.T) {
 	}
 	if got := strings.Join(h.calls, ";"); got != "restart "+update.RollbackTimer+";restart "+update.ServiceName {
 		t.Fatalf("systemctl: %s", got)
+	}
+	// Il file di needrestart (PR #50) scritto dall'updater nella cartella passata dal comando.
+	nr := filepath.Join(h.dir, "needrestart", "conf.d", update.NeedrestartFile(update.ServiceName))
+	if got, err := os.ReadFile(nr); err != nil || string(got) != string(update.RenderNeedrestartConf(update.ServiceName)) {
+		t.Fatalf("file di needrestart %s: %q %v", nr, got, err)
 	}
 	if h.requested() {
 		t.Fatal("apply.request non consumato")

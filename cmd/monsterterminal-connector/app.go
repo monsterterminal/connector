@@ -86,6 +86,9 @@ type app struct {
 	// updaterDir e trustedBase: la cartella dell'updater e l'antenato fidato; vuoti = quelli di
 	// produzione (<state>-updater e "/"). Solo i test li spostano in una cartella temporanea.
 	updaterDir, trustedBase string
+	// needrestartDir è la cartella del file di needrestart scritto da apply-update; vuota =
+	// /etc/needrestart/conf.d. Solo i test la spostano in una cartella temporanea.
+	needrestartDir string
 	// recipeKey è la chiave con cui si verificano le ricette del catalogo; nil = mt-recipes-2026
 	// incorporata (solo i test la sostituiscono).
 	recipeKey ed25519.PublicKey

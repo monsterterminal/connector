@@ -5,7 +5,9 @@
 package update
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -48,14 +50,16 @@ func (b *bench) cfg() ApplyConfig {
 		StateDir:    b.state,
 		TrustedBase: b.base,
 		ConfigFile:  b.conf,
-		Binary:      b.bin,
-		Running:     "0.6.1",
-		Platform:    Platform{OS: "linux", Arch: "amd64", Protocol: 1, Version: "0.6.1"},
-		Key:         b.pub,
-		Systemctl:   func(args ...string) error { b.calls = append(b.calls, strings.Join(args, " ")); return nil },
-		UID:         os.Getuid(),
-		ServiceUID:  -1, // l'owner di <state>; TestApplyUtenteDelServizio lo mette esplicito
-		Logger:      slog.New(slog.NewTextHandler(os.Stderr, nil)),
+		// Mai /etc nei test, anche da root: il file di needrestart nella cartella del test.
+		NeedrestartDir: filepath.Join(b.base, "needrestart", "conf.d"),
+		Binary:         b.bin,
+		Running:        "0.6.1",
+		Platform:       Platform{OS: "linux", Arch: "amd64", Protocol: 1, Version: "0.6.1"},
+		Key:            b.pub,
+		Systemctl:      func(args ...string) error { b.calls = append(b.calls, strings.Join(args, " ")); return nil },
+		UID:            os.Getuid(),
+		ServiceUID:     -1, // l'owner di <state>; TestApplyUtenteDelServizio lo mette esplicito
+		Logger:         slog.New(slog.NewTextHandler(os.Stderr, nil)),
 	}
 }
 
@@ -641,5 +645,116 @@ func TestRollbackCheck(t *testing.T) {
 	s := mb.Collect("0.7.0")
 	if len(s.Items) != 1 || s.Items[0].Result != (protocol.UpdateResult{Version: "0.8.0", Outcome: protocol.UpdateRolledBack, Reason: ReasonNoWelcome}) || s.Applied != nil {
 		t.Fatalf("esito riportato: %+v", s)
+	}
+}
+
+// Il file di needrestart (PR #50) lo scrive anche l'updater, per gli host installati prima della
+// v0.11.0: DOPO la rinomina del binario e PRIMA del riavvio del servizio, così systemd lo riavvia
+// già con la regola a posto. Lo stub di systemctl registra, a ogni chiamata, se il file c'è già.
+func TestApplyScriveIlFileDiNeedrestartPrimaDelRiavvio(t *testing.T) {
+	b := newBench(t)
+	body := []byte("binario nuovo 0.7.0")
+	b.prepare(t, body, newManifest("0.7.0"), nil)
+	cfg := b.cfg()
+	f := filepath.Join(cfg.NeedrestartDir, NeedrestartFile(ServiceName))
+	cfg.Systemctl = func(args ...string) error {
+		_, err := os.Lstat(f)
+		bin, _ := os.ReadFile(b.bin)
+		b.calls = append(b.calls, strings.Join(args, " ")+fmt.Sprintf(" [needrestart=%v binario=%q]", err == nil, bin))
+		return nil
+	}
+	if err := Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	want := "restart " + RollbackTimer + ` [needrestart=false binario="binario installato 0.6.1"];` +
+		"restart " + ServiceName + ` [needrestart=true binario="binario nuovo 0.7.0"]`
+	if got := strings.Join(b.calls, ";"); got != want {
+		t.Fatalf("ordine:\n%s\natteso:\n%s", got, want)
+	}
+	got, err := os.ReadFile(f)
+	if err != nil || !bytes.Equal(got, RenderNeedrestartConf(ServiceName)) {
+		t.Fatalf("file di needrestart %q %v", got, err)
+	}
+	if st, _ := os.Stat(f); st.Mode().Perm() != 0o644 {
+		t.Fatalf("modo %v", st.Mode().Perm())
+	}
+}
+
+// Decisione del Decisore (contratto del lotto, 9/12/2026): il file di needrestart è accessorio. Un
+// errore nella sua scrittura NON fa fallire l'aggiornamento e NON provoca il ritorno: il binario nuovo
+// resta, il servizio si riavvia, nessun apply.rejected, e il ritorno resta affidato al solo timer.
+func TestApplyErroreNeedrestartNonFermaLAggiornamento(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+	}{
+		{"cartella che è un file", func(t *testing.T, dir string) {
+			if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dir, []byte("non una cartella"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"il file è una cartella", func(t *testing.T, dir string) {
+			if err := os.MkdirAll(filepath.Join(dir, NeedrestartFile(ServiceName), "dentro"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBench(t)
+			body := []byte("binario nuovo 0.7.0")
+			b.prepare(t, body, newManifest("0.7.0"), nil)
+			cfg := b.cfg()
+			c.setup(t, cfg.NeedrestartDir)
+			var logs bytes.Buffer
+			cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			if err := Apply(cfg); err != nil {
+				t.Fatalf("Apply fallito per il file di needrestart: %v", err)
+			}
+			b.binaryIs(t, string(body))
+			if got := strings.Join(b.calls, ";"); got != "restart "+RollbackTimer+";restart "+ServiceName {
+				t.Fatalf("systemctl: %s (nessuno stop del timer, nessun ritorno)", got)
+			}
+			if _, ok, _ := b.mailbox(t).ReadOutcome(FileApplyRejected); ok {
+				t.Fatal("apply.rejected scritto per il file di needrestart")
+			}
+			if p, ok := b.pending(t); !ok || p.Version != "0.7.0" {
+				t.Fatalf("pending.json: %+v %v", p, ok)
+			}
+			if _, err := os.Lstat(b.bin + PrevSuffix); err != nil {
+				t.Fatal(".prev tolto: il ritorno deve restare possibile per il timer")
+			}
+			if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "file di needrestart non scritto") {
+				t.Fatalf("avviso assente nel log:\n%s", logs.String())
+			}
+		})
+	}
+}
+
+// rollback-check non tocca il file di needrestart: vale per ogni versione.
+func TestRollbackCheckNonToccaIlFileDiNeedrestart(t *testing.T) {
+	b := newBench(t)
+	b.prepare(t, []byte("binario rotto 0.7.0"), newManifest("0.7.0"), nil)
+	cfg := b.cfg()
+	if err := Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(cfg.NeedrestartDir, NeedrestartFile(ServiceName))
+	before, err := os.Lstat(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := RollbackCheck(cfg); err != nil || a != RollbackRestore {
+		t.Fatalf("ritorno: %s %v", a, err)
+	}
+	b.binaryIs(t, "binario installato 0.6.1")
+	after, err := os.Lstat(f)
+	if err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("file di needrestart toccato dal ritorno: %v", err)
+	}
+	if got, _ := os.ReadFile(f); !bytes.Equal(got, RenderNeedrestartConf(ServiceName)) {
+		t.Fatalf("contenuto dopo il ritorno %q", got)
 	}
 }
