@@ -49,14 +49,34 @@ type Adapter struct {
 	client *http.Client
 	log    *slog.Logger
 
-	mu        sync.Mutex
-	up        bool                // il servizio risponde: capability hooks e adapter local-api in hello
-	downSaid  bool                // l'assenza del servizio è già stata detta nel log
-	byPer     map[string]*tracked // richiesta di OpenCode → la nostra
-	byID      map[string]*tracked
+	mu       sync.Mutex
+	up       bool                // il servizio risponde: capability hooks e adapter local-api in hello
+	downSaid bool                // l'assenza del servizio è già stata detta nel log
+	byPer    map[string]*tracked // richiesta di OpenCode → la nostra
+	byID     map[string]*tracked
+	// expired ricorda le richieste scadute senza risposta dalla card, dalla più vecchia alla più
+	// recente: la richiesta resta pendente nella TUI, e la risposta data lì DOPO la scadenza arriva come
+	// permission.replied; senza questo ricordo onReplied non la riconoscerebbe e la sessione resterebbe
+	// in attende-input/permesso (spec §1.24 punto 4 vale anche per le scadute). Caso del banco
+	// srv2062366, collaudo Fase 2 dell'11/12/2026: richiesta aperta alle 19:03:39 UTC, scaduta alle
+	// 19:05:39, risposta nel terminale verso le 19:07 ed eseguita da OpenCode, ma la sessione «lavoro» è
+	// rimasta «attende-input/permesso» (state_at 19:03:39) finché un'altra richiesta non l'ha mossa: app
+	// in attesa e promemoria del backend su una richiesta già risolta. Tetto maxExpired; si svuota a
+	// ogni server.connected, quando le pendenti si rileggono (una richiesta non più pendente in OpenCode
+	// non arriverà mai come replied).
+	expired   []expiredEntry
 	dirs      map[string]dirEntry // cache sessione OpenCode → cartella
 	lastPanes []Pane
 }
+
+// expiredEntry è una richiesta scaduta: l'id di OpenCode, il nostro requestId (solo per il log) e la
+// sessione tmux a cui riportare lo stato.
+type expiredEntry struct {
+	per, id, session string
+}
+
+// maxExpired è il tetto delle richieste scadute ricordate: oltre, cade la più vecchia.
+const maxExpired = 256
 
 type tracked struct {
 	id, per, sessionID, session string
@@ -253,14 +273,23 @@ func (a *Adapter) onAsked(ctx context.Context, svc Service, r Request) {
 	t.timer = time.AfterFunc(deadline.Sub(a.cfg.Now()), func() { a.expire(id) })
 	a.byPer[r.ID] = t
 	a.byID[id] = t
+	a.takeExpiredLocked(r.ID) // tornata viva: la risposta la riconosce la mappa delle vive
 	a.mu.Unlock()
 	a.log.Info("richiesta di OpenCode portata alla card", "sessione", session, "requestId", id, "richiesta", r.ID, "azione", r.Action)
 }
 
 // expire: finestra scaduta senza risposta dalla card. La richiesta resta pendente nella TUI; la
-// nostra si chiude senza messaggio e una card tardiva riceve «superata».
+// nostra si chiude senza messaggio e una card tardiva riceve «superata». L'abbinamento per_… →
+// sessione passa in expired (sotto lo stesso lock: una replied nel mezzo non deve trovare il vuoto),
+// così la risposta data poi nel terminale riporta comunque la sessione a «lavora».
 func (a *Adapter) expire(id string) {
-	if t := a.forget(id); t != nil {
+	a.mu.Lock()
+	t := a.forgetLocked(id)
+	if t != nil {
+		a.rememberExpiredLocked(expiredEntry{per: t.per, id: t.id, session: t.session})
+	}
+	a.mu.Unlock()
+	if t != nil {
 		a.cfg.Requests.CloseExternal(id)
 		a.log.Info("finestra scaduta, la richiesta di OpenCode resta nel terminale", "requestId", id)
 	}
@@ -269,23 +298,58 @@ func (a *Adapter) expire(id string) {
 // onReplied: la richiesta è stata risolta (nel terminale, da noi, o in cascata da «always»/«reject»):
 // l'agente torna a lavorare. La transizione chiude la nostra richiesta come superata, senza
 // messaggio: il backend la tratta già così. Nessun request.closed, perché non è stata annullata.
+// Vale anche per una richiesta già scaduta (expired): la card è chiusa da tempo, ma lo stato della
+// sessione va mosso lo stesso; nessun messaggio oltre all'agent.state, nessuna reply a OpenCode.
 func (a *Adapter) onReplied(r replied) {
 	a.mu.Lock()
+	var e expiredEntry
+	expired := false
 	t := a.byPer[r.RequestID]
+	if t != nil {
+		a.forgetLocked(t.id)
+		e = expiredEntry{per: t.per, id: t.id, session: t.session}
+	} else {
+		e, expired = a.takeExpiredLocked(r.RequestID)
+	}
 	a.mu.Unlock()
-	if t == nil {
+	if t == nil && !expired {
 		return
 	}
-	a.forget(t.id)
-	if _, err := a.cfg.Tracker.Apply(t.session, agentID, protocol.StateWorking, protocol.SourceHook, ""); err != nil {
+	if _, err := a.cfg.Tracker.Apply(e.session, agentID, protocol.StateWorking, protocol.SourceHook, ""); err != nil {
 		a.log.Warn("stato dell'agente non registrato", "errore", err.Error())
 	}
-	a.log.Info("richiesta di OpenCode risolta", "sessione", t.session, "requestId", t.id, "risposta", r.Reply)
+	a.log.Info("richiesta di OpenCode risolta", "sessione", e.session, "requestId", e.id, "risposta", r.Reply, "scaduta", expired)
+}
+
+// rememberExpiredLocked aggiunge una scaduta in coda; oltre maxExpired cade la più vecchia. Chi
+// chiama tiene a.mu.
+func (a *Adapter) rememberExpiredLocked(e expiredEntry) {
+	a.takeExpiredLocked(e.per)
+	a.expired = append(a.expired, e)
+	if n := len(a.expired) - maxExpired; n > 0 {
+		a.expired = append(a.expired[:0:0], a.expired[n:]...)
+	}
+}
+
+// takeExpiredLocked toglie e restituisce la scaduta con quell'id di OpenCode. Chi chiama tiene a.mu.
+func (a *Adapter) takeExpiredLocked(per string) (expiredEntry, bool) {
+	for i, e := range a.expired {
+		if e.per == per {
+			a.expired = append(a.expired[:i], a.expired[i+1:]...)
+			return e, true
+		}
+	}
+	return expiredEntry{}, false
 }
 
 func (a *Adapter) forget(id string) *tracked {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.forgetLocked(id)
+}
+
+// forgetLocked toglie la richiesta dalle mappe delle vive e ferma il suo timer. Chi chiama tiene a.mu.
+func (a *Adapter) forgetLocked(id string) *tracked {
 	t := a.byID[id]
 	if t == nil {
 		return nil
@@ -343,6 +407,11 @@ func (a *Adapter) replyFunc(svc Service, t *tracked) func(context.Context, agent
 // catchUp rilegge le richieste pendenti dopo ogni (ri)connessione: il flusso non ha replay. Le
 // pendenti sono per location: una chiamata per ogni cartella dei pane opencode.
 func (a *Adapter) catchUp(ctx context.Context, svc Service) {
+	// Le scadute si svuotano: ciò che è ancora pendente in OpenCode torna qui sotto come richiesta viva;
+	// ciò che non lo è più non arriverà mai come replied (il flusso non ha replay).
+	a.mu.Lock()
+	a.expired = nil
+	a.mu.Unlock()
 	panes := a.panes(ctx)
 	for _, dir := range directories(panes) {
 		q := url.Values{}

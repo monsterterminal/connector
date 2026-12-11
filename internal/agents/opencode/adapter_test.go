@@ -5,6 +5,7 @@ package opencode
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -342,8 +343,12 @@ func TestPasswordMaiNeiLog(t *testing.T) {
 	}
 }
 
-// Scenario 9: finestra scaduta → la mappa si dimentica, la card tardiva riceve superata, nessun
-// messaggio al backend.
+// Scenario 9: finestra scaduta → le mappe delle vive si dimenticano, la card tardiva riceve superata,
+// nessun request.closed, nessuna reply a OpenCode; MA la risposta data poi nel terminale riporta la
+// sessione a «lavora» (spec §1.24 punto 4, valido anche per le scadute). Caso del banco srv2062366,
+// collaudo Fase 2 dell'11/12/2026 (TD-MT-OPENCODE-STATO-DOPO-SCADENZA): richiesta aperta alle 19:03:39
+// UTC, scaduta alle 19:05:39, risposta nel terminale verso le 19:07 ed eseguita da OpenCode, sessione
+// rimasta «attende-input/permesso» finché un'altra richiesta non l'ha mossa.
 func TestFinestraScaduta(t *testing.T) {
 	b := newBench(t, onePane)
 	b.start(t)
@@ -361,7 +366,105 @@ func TestFinestraScaduta(t *testing.T) {
 	if len(b.svc.repliesSeen()) != 0 {
 		t.Fatal("reply dopo la scadenza")
 	}
-	// Dopo la scadenza la risoluzione nel terminale non deve più muovere lo stato: la mappa è vuota.
+	if n := len(b.j.all()); n != 1 {
+		t.Fatalf("la scadenza da sola non muove lo stato: eventi %d", n)
+	}
+	// La risposta nel terminale, dopo la scadenza: lo stato va a «lavora» lo stesso.
 	b.svc.emit("permission.replied", map[string]string{"sessionID": "ses_1", "requestID": "per_1", "reply": "once"})
-	never(t, "stato dopo la scadenza", func() bool { return len(b.j.all()) > 1 })
+	eventually(t, "lavora dopo la scadenza", func() bool {
+		evs := b.j.all()
+		return len(evs) == 2 && evs[1].State == protocol.StateWorking && evs[1].Agent == protocol.AgentOpenCode
+	})
+	if n := len(b.out.ofType(protocol.TypeRequestClosed)); n != 0 {
+		t.Fatalf("request.closed dopo la risposta tardiva: %d", n)
+	}
+	if len(b.svc.repliesSeen()) != 0 {
+		t.Fatal("reply a OpenCode dopo la risposta nel terminale")
+	}
+	if !strings.Contains(b.logs.String(), "scaduta=true") {
+		t.Fatalf("il log non dice che la richiesta era scaduta: %s", b.logs.String())
+	}
+	// Una seconda replied sullo stesso per_ non trova più nulla: la voce è stata consumata.
+	b.svc.emit("permission.replied", map[string]string{"sessionID": "ses_1", "requestID": "per_1", "reply": "once"})
+	never(t, "terzo evento", func() bool { return len(b.j.all()) > 2 })
+}
+
+// Scenario 9b: una permission.replied per un per_… mai visto (né vivo né scaduto) non muove nulla.
+func TestRepliedSconosciutaNonMuoveNulla(t *testing.T) {
+	b := newBench(t, onePane)
+	b.start(t)
+	b.svc.setSession("ses_1", "/home/u/progetto")
+	b.svc.emit("permission.replied", map[string]string{"sessionID": "ses_1", "requestID": "per_mai_vista", "reply": "once"})
+	never(t, "stato per una richiesta sconosciuta", func() bool { return len(b.j.all()) > 0 })
+	if !strings.Contains(b.logs.String(), "flusso") && !b.ad.Reachable() {
+		t.Fatal("banco non collegato")
+	}
+}
+
+// Scenario 9c: tetto della mappa delle scadute (maxExpired): oltre, cade la più vecchia e la sua
+// replied non muove più nulla; la seconda resta e muove lo stato.
+func TestTettoDelleScadute(t *testing.T) {
+	b := newBench(t, onePane)
+	a := b.ad
+	a.mu.Lock()
+	for i := 0; i <= maxExpired; i++ {
+		a.rememberExpiredLocked(expiredEntry{per: fmt.Sprintf("per_%d", i), id: fmt.Sprintf("id_%d", i), session: "lavoro"})
+	}
+	n := len(a.expired)
+	first, second := a.expired[0].per, a.expired[1].per
+	a.mu.Unlock()
+	if n != maxExpired || first != "per_1" || second != "per_2" {
+		t.Fatalf("scadute %d, prime %q %q", n, first, second)
+	}
+	a.onReplied(replied{SessionID: "ses_1", RequestID: "per_0", Reply: "once"})
+	if len(b.j.all()) != 0 {
+		t.Fatal("la scaduta caduta per il tetto ha mosso lo stato")
+	}
+	a.onReplied(replied{SessionID: "ses_1", RequestID: "per_1", Reply: "once"})
+	evs := b.j.all()
+	if len(evs) != 1 || evs[0].State != protocol.StateWorking || evs[0].Agent != protocol.AgentOpenCode || evs[0].Session != "lavoro" {
+		t.Fatalf("agent.state %+v", evs)
+	}
+	a.mu.Lock()
+	n = len(a.expired)
+	a.mu.Unlock()
+	if n != maxExpired-1 {
+		t.Fatalf("la voce consumata doveva uscire: scadute %d", n)
+	}
+	// Lo stesso per_ ricordato due volte conta una voce sola.
+	a.mu.Lock()
+	a.rememberExpiredLocked(expiredEntry{per: "per_2", id: "id_2b", session: "lavoro"})
+	n = len(a.expired)
+	last := a.expired[len(a.expired)-1]
+	a.mu.Unlock()
+	if n != maxExpired-1 || last.per != "per_2" || last.id != "id_2b" {
+		t.Fatalf("duplicato: scadute %d, ultima %+v", n, last)
+	}
+}
+
+// Scenario 9d: la riconnessione (server.connected → rilettura delle pendenti) svuota le scadute: una
+// richiesta non più pendente in OpenCode non arriverà mai come replied.
+func TestRiconnessioneSvuotaLeScadute(t *testing.T) {
+	b := newBench(t, onePane)
+	b.start(t)
+	b.svc.setSession("ses_1", "/home/u/progetto")
+	b.svc.emit("permission.asked", asked("per_1", "ses_1", "ls"))
+	eventually(t, "request.context", func() bool { return len(b.contexts()) == 1 })
+	eventually(t, "scadenza", func() bool { return b.rq.Open() == 0 })
+	expired := func() int {
+		b.ad.mu.Lock()
+		defer b.ad.mu.Unlock()
+		return len(b.ad.expired)
+	}
+	if expired() != 1 {
+		t.Fatalf("scadute dopo la scadenza: %d", expired())
+	}
+	b.svc.drop()
+	eventually(t, "riconnessione", func() bool { return b.svc.connections.Load() >= 2 })
+	eventually(t, "scadute svuotate", func() bool { return expired() == 0 })
+	b.svc.emit("permission.replied", map[string]string{"sessionID": "ses_1", "requestID": "per_1", "reply": "once"})
+	never(t, "stato dopo la riconnessione", func() bool { return len(b.j.all()) > 1 })
+	if len(b.contexts()) != 1 {
+		t.Fatalf("contesti: %d", len(b.contexts()))
+	}
 }

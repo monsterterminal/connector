@@ -159,10 +159,18 @@ func newFakeService(t *testing.T) *fakeService {
 		}()
 		fmt.Fprintf(w, "data: {\"id\":\"evt_1\",\"type\":\"server.connected\",\"data\":{}}\n\n")
 		fl.Flush()
+		// Heartbeat come il servizio vero (ogni 15 s dal vivo): senza, il silenzio oltre Quiet (2 s nel
+		// banco, pari alla finestra lunga) farebbe riconnettere il flusso proprio alla scadenza di una
+		// richiesta, e la rilettura delle pendenti svuoterebbe le scadute.
+		hb := time.NewTicker(500 * time.Millisecond)
+		defer hb.Stop()
 		for {
 			select {
 			case <-r.Context().Done():
 				return
+			case <-hb.C:
+				fmt.Fprint(w, ": heartbeat\n\n")
+				fl.Flush()
 			case s, ok := <-ch:
 				if !ok {
 					return
