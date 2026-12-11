@@ -2,6 +2,16 @@
 
 ## v0.12.0 — non datata
 
+- **Adattatore OpenCode**: dopo la scadenza della card, la risposta data nel terminale riporta la
+  sessione a `lavora` (spec §1.24 punto 4; collaudo Fase 2 dell'11/12, TD-MT-OPENCODE-STATO-DOPO-SCADENZA).
+  Alla scadenza l'adattatore non dimentica più l'abbinamento `per_…` → sessione tmux: lo tiene in una
+  mappa delle scadute (tetto 256 voci, svuotata a ogni `server.connected` quando si rileggono le
+  pendenti), così la `permission.replied` tardiva applica comunque `agent.state` `lavora` (log
+  «richiesta di OpenCode risolta» con `scaduta=true`). Nulla cambia per la card: la risposta tardiva
+  resta `superata`, nessun `request.closed`, nessuna reply a OpenCode dopo la scadenza. Sul banco
+  srv2062366 una richiesta aperta alle 19:03:39 UTC e scaduta alle 19:05:39, risolta nel terminale
+  verso le 19:07, lasciava la sessione in `attende-input/permesso` finché un'altra richiesta non la
+  muoveva: app in attesa e promemoria del backend su una richiesta già risolta.
 - **Catalogo: aiutante `catalog write-default` e ricette OpenCode v3 che mettono i permessi su «chiedi»**
   (TD-MT-RICETTA-OPENCODE-PERMESSI, collaudo Fase 2 dell'11/12). `monsterterminal-connector catalog
   write-default <file> <contenuto>` scrive una configurazione di partenza SOLO se il file manca (quella
