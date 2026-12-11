@@ -145,8 +145,8 @@ func (a app) run(ctx context.Context, args []string) int {
 		}
 	}
 	if cmd == "catalog" {
-		// catalog path-add <cartella> | catalog extract <archivio> <cartella> (§1.9): li chiamano i
-		// passi run delle ricette, senza shell.
+		// catalog path-add <cartella> | catalog extract <archivio> <cartella> | catalog write-default
+		// <file> <contenuto> (§1.9): li chiamano i passi run delle ricette, senza shell.
 		positional = catalogArgs(fs.Arg(0))
 	}
 	if cmd == "hook" {
@@ -211,7 +211,7 @@ func (a app) run(ctx context.Context, args []string) int {
 }
 
 func (a app) usage() {
-	fmt.Fprintln(a.stderr, "uso: monsterterminal-connector register [-replace|-check]|run [-config FILE]|version|hooks install [-agent codex] [-yes]|hooks remove [-agent codex]|catalog path-add CARTELLA|catalog extract ARCHIVIO CARTELLA|apply-update|rollback-check [-server URL] [-token-file PERCORSO] [-state-dir CARTELLA]")
+	fmt.Fprintln(a.stderr, "uso: monsterterminal-connector register [-replace|-check]|run [-config FILE]|version|hooks install [-agent codex] [-yes]|hooks remove [-agent codex]|catalog path-add CARTELLA|catalog extract ARCHIVIO CARTELLA|catalog write-default FILE CONTENUTO|apply-update|rollback-check [-server URL] [-token-file PERCORSO] [-state-dir CARTELLA]")
 }
 
 func (a app) client(timeout time.Duration) *http.Client {

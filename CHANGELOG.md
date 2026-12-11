@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.12.0 — non datata
+
+- **Catalogo: aiutante `catalog write-default` e ricette OpenCode v3 che mettono i permessi su «chiedi»**
+  (TD-MT-RICETTA-OPENCODE-PERMESSI, collaudo Fase 2 dell'11/12). `monsterterminal-connector catalog
+  write-default <file> <contenuto>` scrive una configurazione di partenza SOLO se il file manca (quella
+  del cliente non si sovrascrive mai: «Già presente», uscita 0), dentro la home dell'utente del
+  connettore (percorsi fuori e link che escono rifiutati, ogni scrittura da `os.Root`), cartelle 0700 e
+  file 0600, JSON valido obbligatorio per un `.json`, tetto di 64 KiB. Le ricette
+  `recipes/opencode-{amd64,arm64}/3.json` sono le v2 più un ultimo passo che scrive
+  `~/.config/opencode/opencode.json` con `permission.bash` ed `edit` su `ask`: OpenCode nasce con
+  entrambi su `allow`, esegue senza chiedere, non emette `permission.asked` e l'adattatore `local-api`
+  non ha nulla da portare sulla card — sul banco le card sono arrivate solo dopo aver scritto quel file
+  a mano. La guida all'autenticazione dice al cliente del file e di riaprire la shell (`exec bash -l`)
+  per vedere il PATH. Le firme delle v3 le fa il BOSS; fino ad allora il backend non le importa.
+
 ## v0.11.0 — non datata (cruscotto degli agenti e Resoconto intelligente, ADR 0410 A7)
 
 Fase 4 del piano «dopo il lancio»: questa voce porta per ora il solo **contratto** (lotto L0); il

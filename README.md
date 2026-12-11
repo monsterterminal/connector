@@ -19,7 +19,9 @@ anche quando il collegamento cade.
 > di Claude Code, Codex e OpenCode confermata dal pannello, e il rilevamento degli agenti in `hello`.
 > Dalla v0.9.0 (Fase 2, ADR 0410 A5) anche Codex CLI ha l'adattatore con hook (§1.23) e OpenCode
 > l'adattatore `local-api` (§1.24): le sue richieste di permesso sono lette dal suo servizio locale e
-> risposte dalla card.
+> risposte dalla card. Dalla ricetta OpenCode v3 (v0.12.0) i permessi di OpenCode per comandi e modifiche
+> sono su «chiedi» (`~/.config/opencode/opencode.json`, scritto solo se mancava): senza quel file OpenCode
+> esegue senza chiedere, non emette `permission.asked` e nessuna card arriva.
 
 ## Uso
 
@@ -44,6 +46,9 @@ monsterterminal-connector hooks remove -agent codex
 # relative si intendono dalla home dell'utente del connettore (senza shell `~` non si espande)
 monsterterminal-connector catalog path-add .local/opencode
 monsterterminal-connector catalog extract /percorso/archivio.tar.gz .local/opencode
+# scrive una configurazione di partenza SOLO se il file manca (mai sopra quella del cliente): dentro la
+# home, cartelle 0700 e file 0600, JSON valido se il file finisce in .json (v0.12.0)
+monsterterminal-connector catalog write-default .config/opencode/opencode.json '{"permission":{"bash":"ask","edit":"ask"}}'
 # solo dalle unità systemd, come root (ADR 0438): mai a mano
 monsterterminal-connector apply-update -state-dir /var/lib/monsterterminal
 monsterterminal-connector.prev rollback-check -state-dir /var/lib/monsterterminal
@@ -212,7 +217,7 @@ non valido — ricollegarsi non serve, occorre una nuova registrazione, e il ser
 | `internal/hostinfo/` | dati dell'host dichiarati alla registrazione |
 | `internal/hostconf/` | lettura di `connector.conf` (scelte del cliente) |
 | `internal/signing/` | verifica Ed25519 con le chiavi pubbliche incluse nel binario |
-| `internal/catalog/` | ricette firmate del catalogo: verifiche, passi, file di stato, `catalog extract` e `path-add` (ADR 0410 A4) |
+| `internal/catalog/` | ricette firmate del catalogo: verifiche, passi, file di stato, `catalog extract`, `path-add` e `write-default` (ADR 0410 A4) |
 | `internal/update/` | aggiornamento firmato: verifica, download, cassetta delle lettere, updater root e ritorno (ADR 0438) |
 | `internal/fakeserver/` | backend finto che parla il protocollo come il gateway vero, solo per i test |
 | `schemas/<versione>/` | JSON Schema del protocollo, fonte unica del contratto |
