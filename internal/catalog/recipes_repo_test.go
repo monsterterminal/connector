@@ -276,3 +276,60 @@ func TestRicetteDelRepositoryV2(t *testing.T) {
 		}
 	}
 }
+
+// TestRicetteDelRepositoryOpenCodeV3 — [#26 asse B] TD-MT-RICETTA-OPENCODE-PERMESSI (collaudo Fase 2
+// dell'11/12/2026): OpenCode nasce con permission.bash ed edit su allow, esegue senza chiedere, non emette
+// permission.asked e l'adattatore local-api non ha nulla da portare sulla card. Dalla v3 le ricette
+// OpenCode chiudono con `catalog write-default .config/opencode/opencode.json <json>` (timeout 30), con i
+// permessi bash ed edit su «ask» e lo $schema di OpenCode, e la guida all'autenticazione dice al cliente
+// del file e di riaprire la shell. Entrambe le architetture hanno la v3. Il passo nuovo non sostituisce
+// extract e path-add: la v3 è la v2 più quel passo.
+func TestRicetteDelRepositoryOpenCodeV3(t *testing.T) {
+	seen := map[string]bool{}
+	for _, rr := range loadRepoRecipes(t) {
+		if rr.r.Agent != "opencode" || rr.r.RecipeVersion < 3 {
+			continue
+		}
+		seen[rr.r.RecipeID] = true
+		last := rr.r.Steps[len(rr.r.Steps)-1]
+		if len(last.Run) != 5 || strings.Join(last.Run[:4], " ") != "/usr/local/bin/monsterterminal-connector catalog write-default .config/opencode/opencode.json" {
+			t.Errorf("%s: l'ultimo passo non è catalog write-default di ~/.config/opencode/opencode.json: %q", rr.path, last.Run)
+			continue
+		}
+		if last.TimeoutSeconds != 30 {
+			t.Errorf("%s: timeoutSeconds %d, atteso 30", rr.path, last.TimeoutSeconds)
+		}
+		var cfg struct {
+			Schema     string            `json:"$schema"`
+			Permission map[string]string `json:"permission"`
+		}
+		dec := json.NewDecoder(strings.NewReader(last.Run[4]))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&cfg); err != nil {
+			t.Errorf("%s: il contenuto non è il JSON atteso: %v", rr.path, err)
+		}
+		if cfg.Schema != "https://opencode.ai/config.json" || cfg.Permission["bash"] != "ask" || cfg.Permission["edit"] != "ask" || len(cfg.Permission) != 2 {
+			t.Errorf("%s: permessi %v, attesi bash ed edit su ask", rr.path, cfg.Permission)
+		}
+		var extract, pathAdd bool
+		for _, s := range rr.r.Steps[:len(rr.r.Steps)-1] {
+			if len(s.Run) > 2 && s.Run[1] == "catalog" {
+				extract = extract || s.Run[2] == "extract"
+				pathAdd = pathAdd || s.Run[2] == "path-add"
+			}
+		}
+		if !extract || !pathAdd {
+			t.Errorf("%s: la v3 deve tenere extract e path-add della v2", rr.path)
+		}
+		for _, want := range []string{"~/.config/opencode/opencode.json", "exec bash -l", "ask"} {
+			if !strings.Contains(rr.r.Auth.Instructions, want) {
+				t.Errorf("%s: auth.instructions senza %q", rr.path, want)
+			}
+		}
+	}
+	for _, id := range []string{"opencode-amd64", "opencode-arm64"} {
+		if !seen[id] {
+			t.Errorf("nessuna ricetta v3 per %s", id)
+		}
+	}
+}

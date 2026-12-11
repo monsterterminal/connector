@@ -2,7 +2,8 @@ package main
 
 // Il catalogo dal comando (spec §1.9, §1.11, ADR 0410 A4): capacità e agenti in hello, installazione
 // di una ricetta firmata con una chiave usa e getta fino a catalog.install.result ok e catalog.installed
-// nel giornale, interruttore dell'host spento, e i sottocomandi catalog path-add e catalog extract.
+// nel giornale, interruttore dell'host spento, e i sottocomandi catalog path-add, catalog extract e
+// catalog write-default.
 
 import (
 	"archive/tar"
@@ -12,6 +13,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -202,7 +204,7 @@ func TestComandoCatalogPathAdd(t *testing.T) {
 			t.Errorf("%v: uscita %d", args, code)
 		}
 	}
-	for _, args := range [][]string{{"catalog"}, {"catalog", "path-add"}, {"catalog", "path-add", "a", "b"}, {"catalog", "boh", "x"}, {"catalog", "extract", "a"}} {
+	for _, args := range [][]string{{"catalog"}, {"catalog", "path-add"}, {"catalog", "path-add", "a", "b"}, {"catalog", "boh", "x"}, {"catalog", "extract", "a"}, {"catalog", "write-default", "a.json"}, {"catalog", "write-default", "a.json", "{}", "c"}} {
 		if code := h.app().run(context.Background(), args); code == exitOK {
 			t.Errorf("%v accettato", args)
 		}
@@ -274,5 +276,99 @@ func TestComandoCatalogExtract(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h.dir, "evaso")); err == nil {
 		t.Fatal("voce scritta fuori dalla cartella")
+	}
+}
+
+// catalog write-default (TD-MT-RICETTA-OPENCODE-PERMESSI): la prima volta scrive il file 0600 nelle
+// cartelle 0700 della home, la seconda lo lascia com'è e lo dice; fuori dalla home, con JSON rotto o
+// senza home si rifiuta.
+func TestComandoCatalogWriteDefault(t *testing.T) {
+	h := newHarness(t)
+	home := filepath.Join(h.dir, "home")
+	_ = os.MkdirAll(home, 0o755)
+	content := `{"$schema":"https://opencode.ai/config.json","permission":{"bash":"ask","edit":"ask"}}`
+	if code := h.app().run(context.Background(), []string{"catalog", "write-default", ".config/opencode/opencode.json", content}); code != exitOK {
+		t.Fatalf("write-default: %d %s", code, h.stderr.String())
+	}
+	path := filepath.Join(home, ".config/opencode/opencode.json")
+	raw, err := os.ReadFile(path)
+	if err != nil || string(raw) != content {
+		t.Fatalf("file: %q %v", raw, err)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("permessi del file %v", fi.Mode().Perm())
+	}
+	if fi, _ := os.Stat(filepath.Join(home, ".config/opencode")); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("permessi della cartella %v", fi.Mode().Perm())
+	}
+	if !strings.Contains(h.stdout.String(), "Scritto "+path) {
+		t.Fatalf("uscita: %q", h.stdout.String())
+	}
+	if code := h.app().run(context.Background(), []string{"catalog", "write-default", ".config/opencode/opencode.json", `{"permission":{"bash":"allow"}}`}); code != exitOK {
+		t.Fatalf("seconda volta: %d %s", code, h.stderr.String())
+	}
+	if raw, _ := os.ReadFile(path); string(raw) != content {
+		t.Fatalf("file del cliente sovrascritto: %q", raw)
+	}
+	if !strings.Contains(h.stdout.String(), "Già presente "+path) {
+		t.Fatalf("seconda volta: %q", h.stdout.String())
+	}
+	for _, args := range [][]string{
+		{"catalog", "write-default", "../evaso.json", content},
+		{"catalog", "write-default", "/etc/evaso.json", content},
+		{"catalog", "write-default", "~/.config/opencode/opencode.json", content},
+		{"catalog", "write-default", ".config/rotto.json", `{"permission":`},
+		{"catalog", "write-default", "grande.txt", strings.Repeat("x", catalog.MaxWriteDefaultBytes+1)},
+	} {
+		if code := h.app().run(context.Background(), args); code != exitError {
+			t.Errorf("%q: uscita %d", args[2], code)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(h.dir, "evaso.json")); err == nil {
+		t.Fatal("scritto fuori dalla home")
+	}
+}
+
+// L'ultimo passo delle ricette OpenCode v3 del repository, eseguito dall'aiutante vero (lo stesso
+// comando che il passo run invoca sull'host, senza shell): nella home nasce
+// ~/.config/opencode/opencode.json con i permessi su «chiedi» per comandi e modifiche. Senza quel file
+// OpenCode esegue senza chiedere, non emette permission.asked e nessuna card arriva (collaudo Fase 2
+// dell'11/12/2026).
+func TestRicettaOpenCodeV3ScriveIPermessiSuChiedi(t *testing.T) {
+	for _, id := range []string{"opencode-amd64", "opencode-arm64"} {
+		t.Run(id, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("..", "..", "recipes", id, "3.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var r catalog.Recipe
+			if err := json.Unmarshal(raw, &r); err != nil {
+				t.Fatal(err)
+			}
+			last := r.Steps[len(r.Steps)-1].Run
+			if len(last) != 5 || last[0] != "/usr/local/bin/monsterterminal-connector" || last[1] != "catalog" || last[2] != "write-default" {
+				t.Fatalf("ultimo passo: %q", last)
+			}
+			h := newHarness(t)
+			home := filepath.Join(h.dir, "home")
+			_ = os.MkdirAll(home, 0o755)
+			if code := h.app().run(context.Background(), last[1:]); code != exitOK {
+				t.Fatalf("passo: %d %s", code, h.stderr.String())
+			}
+			got, err := os.ReadFile(filepath.Join(home, ".config", "opencode", "opencode.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				Schema     string            `json:"$schema"`
+				Permission map[string]string `json:"permission"`
+			}
+			if err := json.Unmarshal(got, &cfg); err != nil {
+				t.Fatalf("opencode.json: %v", err)
+			}
+			if cfg.Schema != "https://opencode.ai/config.json" || cfg.Permission["bash"] != "ask" || cfg.Permission["edit"] != "ask" {
+				t.Fatalf("opencode.json: %s", got)
+			}
+		})
 	}
 }
