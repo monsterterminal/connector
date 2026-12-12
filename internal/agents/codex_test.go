@@ -144,9 +144,9 @@ func TestRichiestaCodexUsaLAttesaConfigurata(t *testing.T) {
 	if b.rq.windowFor(protocol.AgentCodex, "lavoro") != 5*time.Second {
 		t.Fatal("SetCodexWait(0) ha cambiato l'attesa")
 	}
-	// Default: 60 s senza configurazione (§1.11).
-	if newBench(t, false).rq.windowFor(protocol.AgentCodex, "x") != 60*time.Second {
-		t.Fatal("attesa di default diversa da 60 s")
+	// Default: 120 s senza configurazione (§1.11).
+	if newBench(t, false).rq.windowFor(protocol.AgentCodex, "x") != 120*time.Second {
+		t.Fatal("attesa di default diversa da 120 s")
 	}
 }
 

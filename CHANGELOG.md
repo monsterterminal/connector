@@ -2,6 +2,14 @@
 
 ## v0.12.0 — non datata
 
+- **Codex: l'attesa dell'hook di permesso passa da 60 a 120 secondi di default** (decisione BOSS del
+  2026-12-12; TD-MT-CODEX-FINESTRA-60S, collaudo Fase 2 dell'11/12: dal telefono a schermo bloccato, fra
+  push, sblocco, apertura della card e tocco, tre tentativi su tre hanno superato il minuto). Cambia il
+  solo valore che vale quando il backend non manda `codexHookWaitSeconds` (`DefaultCodexHookWaitSeconds`,
+  `CodexHookWait()`, l'attesa di partenza del gestore delle richieste, la deadline del contesto e la
+  guida di `agents notify`); i limiti 10..600 e il valore per server dal pannello dell'host non cambiano,
+  e con un backend ≥ 0.12.0 vale sempre quello che il backend manda. Gli schemi congelati 0.12.0-0.14.0
+  annotano ancora `default: 60` (annotazione, non vincolo): la prossima versione degli schemi lo aggiorna.
 - **Adattatore OpenCode**: dopo la scadenza della card, la risposta data nel terminale riporta la
   sessione a `lavora` (spec §1.24 punto 4; collaudo Fase 2 dell'11/12, TD-MT-OPENCODE-STATO-DOPO-SCADENZA).
   Alla scadenza l'adattatore non dimentica più l'abbinamento `per_…` → sessione tmux: lo tiene in una

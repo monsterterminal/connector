@@ -132,7 +132,7 @@ type Server struct {
 	// aggiornamento automatico (ADR 0438)
 	offer       *Offer // risposta a update.check; nil = update.none
 	autoUpdate  *bool  // autoUpdate di host-config in welcome e config.update; nil = assente
-	codexWait   *int   // codexHookWaitSeconds di host-config (0.12.0); nil = assente (60 s)
+	codexWait   *int   // codexHookWaitSeconds di host-config (0.12.0); nil = assente (120 s)
 	summary     bool   // welcome.summary (0.14.0, ADR 0410 A7): il consenso dello spazio al resoconto
 	updateNones int
 }

@@ -399,7 +399,7 @@ func (a app) cmdHooks(action, stateDir string, yes bool, agent string) error {
 	if agent == protocol.AgentCodex {
 		// §1.23 «Fiducia agli hook» (decisione BOSS 2026-11-29): finché la persona non li approva, Codex
 		// ignora hooks.json e la card non riceve nulla; il connettore non può darla al posto suo.
-		fmt.Fprintln(a.stdout, "Codex esegue gli hook solo dopo che li hai approvati: nella TUI digita /hooks e dai fiducia a quelli di monsterterminal-connector. L'attesa della risposta dalla card è di 60 secondi (regolabile nel pannello del server); poi la domanda torna al terminale.")
+		fmt.Fprintln(a.stdout, "Codex esegue gli hook solo dopo che li hai approvati: nella TUI digita /hooks e dai fiducia a quelli di monsterterminal-connector. L'attesa della risposta dalla card è di 120 secondi (regolabile nel pannello del server); poi la domanda torna al terminale.")
 	}
 	return nil
 }

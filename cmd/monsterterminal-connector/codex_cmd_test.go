@@ -83,7 +83,7 @@ func TestHooksInstallCodexChiedeIlConsensoEAvvisaDellaFiducia(t *testing.T) {
 		t.Fatalf("uscita %d: %s", code, h.stderr.String())
 	}
 	out := h.stdout.String()
-	for _, s := range []string{"Ho trovato Codex: attivo le notifiche? [S/n]", "Notifiche di Codex attivate: hook aggiunti in " + path, "/hooks", "60 secondi"} {
+	for _, s := range []string{"Ho trovato Codex: attivo le notifiche? [S/n]", "Notifiche di Codex attivate: hook aggiunti in " + path, "/hooks", "120 secondi"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("manca %q in %q", s, out)
 		}
@@ -167,7 +167,7 @@ func startCodex(t *testing.T) (*harness, string, func()) {
 const codexBashInput = `{"session_id":"019a","turn_id":"t1","transcript_path":null,"cwd":"/home/u/prj","hook_event_name":"PermissionRequest","model":"gpt-5.1-codex","permission_mode":"default","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/segreto","description":"pulisce la cartella"}}`
 
 // §1.23 punti 2-3 e sequenza reale (UserPromptSubmit → PermissionRequest → decisione → PostToolUse →
-// Stop): contesto con agent codex e deadline a 60 s, stato col requestId, nessun testo nel giornale, la
+// Stop): contesto con agent codex e deadline a 120 s, stato col requestId, nessun testo nel giornale, la
 // riga stdout ESATTA che Codex accetta per allow e per deny, una sola richiesta, nessun request.closed.
 func TestHookDiPermessoCodexFinoAllaCard(t *testing.T) {
 	h, id, stop := startCodex(t)
@@ -198,8 +198,8 @@ func TestHookDiPermessoCodexFinoAllaCard(t *testing.T) {
 			t.Fatalf("contesto %+v", ctx)
 		}
 		dl, err := time.Parse(time.RFC3339Nano, ctx.Deadline)
-		if err != nil || dl.Before(before.Add(55*time.Second)) || dl.After(before.Add(65*time.Second)) {
-			t.Fatalf("deadline %q non è adesso + 60 s (default di §1.11)", ctx.Deadline)
+		if err != nil || dl.Before(before.Add(115*time.Second)) || dl.After(before.Add(125*time.Second)) {
+			t.Fatalf("deadline %q non è adesso + 120 s (default di §1.11)", ctx.Deadline)
 		}
 		eventually(t, "agent.state col requestId", func() bool {
 			st := statiDi(h, id, protocol.AgentCodex)

@@ -80,18 +80,18 @@ func TestDecodeWelcome(t *testing.T) {
 	}
 }
 
-// Asse B — spec §1.11 (0.12.0, ADR 0410 A5): l'attesa dell'hook di Codex vale 60 s se il backend non la
+// Asse B — spec §1.11 (0.12.0, ADR 0410 A5): l'attesa dell'hook di Codex vale 120 s se il backend non la
 // manda, altrimenti il valore in secondi; Claude Code non la usa (§2.12, verificato in agents).
 func TestCodexHookWait(t *testing.T) {
-	if got := (HostConfig{}).CodexHookWait(); got != 60*time.Second {
-		t.Fatalf("default %v, atteso 60s", got)
+	if got := (HostConfig{}).CodexHookWait(); got != 120*time.Second {
+		t.Fatalf("default %v, atteso 120s", got)
 	}
 	v := 10
 	if got := (HostConfig{CodexHookWaitSeconds: &v}).CodexHookWait(); got != 10*time.Second {
 		t.Fatalf("10 → %v", got)
 	}
-	if MinCodexHookWaitSeconds != 10 || MaxCodexHookWaitSeconds != 600 || DefaultCodexHookWaitSeconds != 60 {
-		t.Fatal("limiti di codexHookWaitSeconds diversi da objects/host-config.json (10..600, default 60)")
+	if MinCodexHookWaitSeconds != 10 || MaxCodexHookWaitSeconds != 600 || DefaultCodexHookWaitSeconds != 120 {
+		t.Fatal("limiti di codexHookWaitSeconds diversi da objects/host-config.json (10..600; default 120 dal 2026-12-12, gli schemi congelati annotano ancora 60)")
 	}
 }
 
