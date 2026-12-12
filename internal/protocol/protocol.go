@@ -181,7 +181,9 @@ type HostConfig struct {
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
 	// CodexHookWaitSeconds, dalla 0.12.0 (ADR 0410 A5, spec §1.11, §1.23): quanti secondi l'hook
 	// PermissionRequest di Codex aspetta la decisione dalla card prima di uscire senza decisione e
-	// lasciare il prompt al terminale; 10..600, assente = 60 (decisione BOSS 2026-11-29). Non riguarda
+	// lasciare il prompt al terminale; 10..600, assente = 120 (decisione BOSS 2026-12-12 dopo il collaudo
+	// dal telefono dell'11/12; era 60 dal 2026-11-29). Gli schemi congelati 0.12.0-0.14.0 annotano ancora
+	// `default: 60`: è un'annotazione, non un vincolo, e la prossima versione la aggiorna. Non riguarda
 	// Claude Code, che tiene la finestra adattiva di §2.12.
 	CodexHookWaitSeconds *int `json:"codexHookWaitSeconds,omitempty"`
 }
@@ -190,13 +192,13 @@ type HostConfig struct {
 const (
 	MinCodexHookWaitSeconds     = 10
 	MaxCodexHookWaitSeconds     = 600
-	DefaultCodexHookWaitSeconds = 60
+	DefaultCodexHookWaitSeconds = 120
 )
 
 // AutoUpdateOn legge l'interruttore del backend: assente vale acceso.
 func (c HostConfig) AutoUpdateOn() bool { return c.AutoUpdate == nil || *c.AutoUpdate }
 
-// CodexHookWait è l'attesa dell'hook di Codex: assente vale 60 secondi (§1.11).
+// CodexHookWait è l'attesa dell'hook di Codex: assente vale 120 secondi (§1.11; 60 fino al 2026-12-12).
 func (c HostConfig) CodexHookWait() time.Duration {
 	if c.CodexHookWaitSeconds == nil {
 		return DefaultCodexHookWaitSeconds * time.Second

@@ -26,7 +26,7 @@ import (
 //
 // Codex (Fase 2, §1.23, ADR 0410 A5) passa dallo stesso hook con `agent: codex`, ma il suo hook è
 // bloccante: finché vive la TUI non mostra il prompt. Perciò l'attesa non è la finestra adattiva ma
-// codexHookWaitSeconds della configurazione dell'host (60 s di default, 10..600; §1.11): allo scadere
+// codexHookWaitSeconds della configurazione dell'host (120 s di default, 10..600; §1.11): allo scadere
 // l'hook esce senza decisione e il prompt torna al terminale. L'annullamento è lo stesso EOF.
 
 // Out è la connessione vista dal gestore: solo messaggi di controllo.
@@ -44,7 +44,7 @@ type RequestsConfig struct {
 	ShortWindow, LongWindow time.Duration
 	// ActiveWithin: da quanto l'ultima attività deve essere recente perché il client conti come attivo.
 	ActiveWithin time.Duration
-	// CodexWait è l'attesa dell'hook di Codex (§1.23): zero = 60 s; la aggiorna SetCodexWait a ogni
+	// CodexWait è l'attesa dell'hook di Codex (§1.23): zero = 120 s; la aggiorna SetCodexWait a ogni
 	// welcome e config.update.
 	CodexWait time.Duration
 	// Probe legge la sessione tmux; nil = tmux dal PATH sul socket Socket.

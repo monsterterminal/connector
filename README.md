@@ -130,7 +130,7 @@ non valido — ricollegarsi non serve, occorre una nuova registrazione, e il ser
   cambio di stato (`PostToolUse` → `lavora`). Una sola richiesta aperta per sessione; dopo ogni
   `welcome` si rimanda il contesto delle richieste aperte. Per Codex (§1.23) l'hook di permesso è
   bloccante — finché vive la TUI non mostra il prompt — quindi l'attesa non è la finestra adattiva ma
-  `codexHookWaitSeconds` della configurazione dell'host (`welcome`, `config.update`; 60 s di default,
+  `codexHookWaitSeconds` della configurazione dell'host (`welcome`, `config.update`; 120 s di default dal 2026-12-12,
   10..600 per server): la `deadline` del contesto la riflette, e allo scadere l'hook esce senza decisione
   e la domanda torna al terminale. La riga di risposta è la stessa (`hookSpecificOutput.decision` con
   `allow`/`deny` e `message`); l'annullamento è l'EOF che Codex produce uccidendo l'hook. Le domande di
