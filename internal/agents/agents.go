@@ -182,6 +182,12 @@ type Tracker struct {
 	modeWarned  map[[2]string]bool   // (sessione, modalità) già segnalate nel log (§1.21)
 	modes       map[string]string    // modalità dei permessi per sessione, sticky (A7 punto 3, D5)
 	observers   []func(Transition)
+	// Timer di inattività (idle.go, ADR 0410 A9 punto 10): l'ultimo ridisegno chiesto dal connettore per
+	// sessione (NoteRedraw), l'ultima attività accettata dal timer, e le sessioni che il timer ha messo in
+	// «inattivo» col nome dell'adattatore dopo il suo silenzio (quiet).
+	redraws  map[string]time.Time
+	activity map[string]time.Time
+	quiet    map[string]bool
 
 	// Permission, se presente, riceve le connessioni degli hook PermissionRequest (fetta 2).
 	Permission PermissionHandler
@@ -204,7 +210,8 @@ func NewTracker(j Appender, now func() time.Time, log *slog.Logger) *Tracker {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Tracker{j: j, now: now, log: log, last: map[string]key{}, adapterSeen: map[string]time.Time{}, modeWarned: map[[2]string]bool{}, modes: map[string]string{}}
+	return &Tracker{j: j, now: now, log: log, last: map[string]key{}, adapterSeen: map[string]time.Time{}, modeWarned: map[[2]string]bool{}, modes: map[string]string{},
+		redraws: map[string]time.Time{}, activity: map[string]time.Time{}, quiet: map[string]bool{}}
 }
 
 // Apply registra uno stato. Restituisce true se è una transizione (e quindi è stato scritto).
@@ -229,6 +236,7 @@ func (t *Tracker) ApplyRequest(session, agent, state, source, waitingFor, reques
 	k := key{agent, state, waitingFor, requestID, mode}
 	if source != protocol.SourceIdle {
 		t.adapterSeen[session] = t.now()
+		delete(t.quiet, session) // l'adattatore è tornato a parlare: il timer non lo tiene più
 	}
 	prev, had := t.last[session]
 	if had && prev == k {

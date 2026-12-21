@@ -22,6 +22,18 @@
   `Stop`, non a ogni `PostToolUse`, e una volta per sessione finché non compare un piano vero (che lo
   riarma); la sessione dimenticata o il consenso spento azzerano. Il log «resoconto inviato» porta
   `motivo=no-plan-tool`.
+- **Timer di inattività: il ridisegno del connettore non è attività, e dopo il silenzio resta il nome
+  dell'adattatore** (ADR 0410 A9 punto 10, §1.21). Il terminale annota ogni ridisegno che chiede
+  (aggancio di un canale, `session.refresh`, `session.resize`) PRIMA del comando; un campione di attività
+  di tmux che cade entro 2 secondi da un ridisegno non vale e resta l'ultimo accettato, così aprire la
+  sessione dal telefono non la fa più passare a «lavora». Allo scadere dei 30 minuti di silenzio di un
+  adattatore la sessione non passa più al livello generico: resta col nome dell'ultimo adattatore,
+  `inattivo` con `source: idle-timer` (la vista dice «silenzioso da…»), e torna a `lavora` con lo stesso
+  nome quando l'output riprende; nessun campo nuovo in `agent.state`. Fa eccezione la sessione chiusa
+  dall'adattatore (`SessionEnd`): l'agente è uscito e la sessione torna al livello generico come prima.
+- **Log del primo welcome anche senza Resoconto** (ADR 0410 A9 punto 10): «Resoconto spento al
+  collegamento: summary=no nel file dell'host» oppure «…: lo spazio di lavoro non ha acceso
+  l'interruttore Resoconto», una volta per processo.
 
 ## v0.12.0 — non datata
 

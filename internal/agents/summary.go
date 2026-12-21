@@ -94,6 +94,7 @@ type Summaries struct {
 
 	mu       sync.Mutex
 	space    bool
+	welcomed bool // il primo consenso del processo è arrivato (e loggato anche se spento)
 	sessions map[string]*sessionSummary
 }
 
@@ -117,11 +118,13 @@ func NewSummaries(cfg SummariesConfig) *Summaries {
 // HostConsent è il primo cancello (summary=yes), fisso per la corsa.
 func (s *Summaries) HostConsent() bool { return s.cfg.Host }
 
-// SetSpaceConsent registra welcome.summary (il secondo cancello). Lo spegnimento cancella subito ogni
-// testo in memoria e i timer: «nessun testo oltre il necessario».
+// SetSpaceConsent registra welcome.summary e space.summary (il secondo cancello). Lo spegnimento cancella
+// subito ogni testo in memoria e i timer: «nessun testo oltre il necessario». Il primo consenso del
+// processo si logga anche quando è spento e resta spento (ADR 0410 A9 punto 10), col motivo.
 func (s *Summaries) SetSpaceConsent(on bool) {
 	s.mu.Lock()
-	was := s.space
+	was, first := s.space, !s.welcomed
+	s.welcomed = true
 	s.space = on
 	if !on {
 		for _, ss := range s.sessions {
@@ -130,6 +133,9 @@ func (s *Summaries) SetSpaceConsent(on bool) {
 		s.sessions = map[string]*sessionSummary{}
 	}
 	s.mu.Unlock()
+	if first && !on && !was {
+		s.log.Info("Resoconto spento al collegamento: " + offReason(s.cfg.Host, false))
+	}
 	if on != was {
 		if on && !s.cfg.Host {
 			s.log.Info("lo spazio di lavoro ha acceso il Resoconto, ma summary=no nel file dell'host: nessun resoconto")
@@ -163,11 +169,15 @@ func (s *Summaries) NoteOff(session string) {
 	if seen {
 		return
 	}
-	why := "summary=no nel file dell'host"
+	s.log.Info("resoconto spento: "+offReason(host, space), "sessione", session)
+}
+
+// offReason dice perché il resoconto è spento: il file dell'host prima, poi lo spazio di lavoro.
+func offReason(host, space bool) string {
 	if host && !space {
-		why = "lo spazio di lavoro non ha acceso l'interruttore Resoconto"
+		return "lo spazio di lavoro non ha acceso l'interruttore Resoconto"
 	}
-	s.log.Info("resoconto spento: "+why, "sessione", session)
+	return "summary=no nel file dell'host"
 }
 
 // Offers dice se l'evento dell'agente può portare materiale per il resoconto (e quindi l'hook deve

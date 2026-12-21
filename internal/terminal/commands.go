@@ -162,6 +162,7 @@ func (m *Manager) handleRefresh(env protocol.Envelope) {
 		m.reply(env.ID, protocol.CodeChannelUnknown, fmt.Sprintf("canale %d senza client tmux agganciato", c.id))
 		return
 	}
+	m.noteRedraw(name)
 	if c.fitRows {
 		// Canale fitRows (schemi 0.9.0): il ridisegno riprende anche la larghezza attuale della finestra.
 		if ws, err := pty.GetsizeFull(c.pty); err == nil {

@@ -305,6 +305,28 @@ func TestResocontoLogSenzaTesto(t *testing.T) {
 	}
 }
 
+// ADR 0410 A9 punto 10: il primo consenso del processo si logga anche spento, col motivo (prima il file
+// dell'host, poi lo spazio); un welcome successivo uguale non ripete il log. Con il consenso acceso i log
+// restano quelli di prima.
+func TestResocontoLogDelWelcomeSenzaConsenso(t *testing.T) {
+	for _, c := range []struct {
+		host, space bool
+		want, not   string
+	}{
+		{false, false, "Resoconto spento al collegamento: summary=no nel file dell'host", "Resoconto acceso"},
+		{true, false, "Resoconto spento al collegamento: lo spazio di lavoro non ha acceso l'interruttore Resoconto", "Resoconto acceso"},
+		{true, true, "Resoconto acceso", "spento al collegamento"},
+		{false, true, "ma summary=no nel file dell'host", "spento al collegamento"},
+	} {
+		b := newSummaries(t, c.host, c.space) // il primo SetSpaceConsent è il welcome
+		b.s.SetSpaceConsent(c.space)          // un secondo welcome uguale
+		out := b.log.String()
+		if strings.Count(out, c.want) != 1 || strings.Contains(out, c.not) {
+			t.Errorf("host=%v spazio=%v: atteso una volta %q e mai %q nel log:\n%s", c.host, c.space, c.want, c.not, out)
+		}
+	}
+}
+
 // Codex: il piano si legge dal rollout al momento dell'emissione (Stop/PostToolUse), source rollout;
 // fuori dalla cartella delle sessioni niente evento; un piano uguale al precedente viaggia comunque
 // (è il backend a sovrascrivere la riga).
@@ -439,6 +461,8 @@ func TestModalitaPermessiStickyEGenerico(t *testing.T) {
 			t.Errorf("stato %d: %q, attesa %q", i, st[i].PermissionMode, w)
 		}
 	}
+	// Dopo il silenzio dell'adattatore il timer tiene il suo nome (ADR 0410 A9 punto 10) e con esso la
+	// modalità, che è della sessione di Claude Code.
 	ck.t = ck.t.Add(time.Hour)
 	th := NewThresholds()
 	if err := tr.CheckIdle([]SessionActivity{{Name: "lavoro", Activity: ck.t.Add(-10 * time.Minute)}}, th, 30*time.Minute); err != nil {
@@ -446,6 +470,18 @@ func TestModalitaPermessiStickyEGenerico(t *testing.T) {
 	}
 	j.mu.Lock()
 	last := j.states[len(j.states)-1]
+	j.mu.Unlock()
+	if last.Agent != protocol.AgentClaude || last.State != protocol.StateIdle || last.Source != protocol.SourceIdle || last.PermissionMode != protocol.ModePlan {
+		t.Fatalf("silenzio dell'adattatore: %+v", last)
+	}
+	// Claude Code esce (SessionEnd): dopo il silenzio la sessione è del livello generico, senza modalità.
+	_ = tr.HandleHook(HookMessage{Event: "SessionEnd", Session: "lavoro"})
+	ck.t = ck.t.Add(time.Hour)
+	if err := tr.CheckIdle([]SessionActivity{{Name: "lavoro", Activity: ck.t.Add(-10 * time.Minute)}}, th, 30*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	j.mu.Lock()
+	last = j.states[len(j.states)-1]
 	j.mu.Unlock()
 	if last.Agent != protocol.AgentGeneric || last.PermissionMode != "" {
 		t.Fatalf("il livello generico non manda permissionMode: %+v", last)
