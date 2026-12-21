@@ -31,6 +31,11 @@
   `inattivo` con `source: idle-timer` (la vista dice «silenzioso da…»), e torna a `lavora` con lo stesso
   nome quando l'output riprende; nessun campo nuovo in `agent.state`. Fa eccezione la sessione chiusa
   dall'adattatore (`SessionEnd`): l'agente è uscito e la sessione torna al livello generico come prima.
+- **Timer di inattività su `window_activity`** (ADR 0410 A9 punto 10, gamba (a)): l'attività di una
+  sessione è il massimo di `#{window_activity}` delle sue finestre (`list-windows -a`) invece di
+  `#{session_activity}`, che tmux muove anche quando un client si aggancia o chiede un ridisegno. La
+  premessa è provata con tmux vero (`internal/terminal/activity_misura_test.go`); se la misura la
+  smentisse, questa voce si ritira e resta la grazia sui ridisegni annotati.
 - **Log del primo welcome anche senza Resoconto** (ADR 0410 A9 punto 10): «Resoconto spento al
   collegamento: summary=no nel file dell'host» oppure «…: lo spazio di lavoro non ha acceso
   l'interruttore Resoconto», una volta per processo.
