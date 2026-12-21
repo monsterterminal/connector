@@ -196,6 +196,10 @@ const permissionModeBlocked = "MonsterTerminal: Claude Code è in modalità «%s
 // summaryHooksAdded è la riga di hooks install quando aggiunge gli hook dei compiti (ADR 0410 A7).
 const summaryHooksAdded = "Hook dei compiti (TaskCreated, TaskCompleted) aggiunti per il Resoconto: con summary=yes nel file dell'host e il Resoconto acceso nello spazio di lavoro, i titoli dei compiti e l'ultimo messaggio dell'agente vanno al backend; mai l'output del terminale, mai i prompt."
 
+// todoToolsHint è la riga di hooks install senza -compiti quando gli strumenti dei compiti di Claude Code
+// non sono accesi (ADR 0410 A9 punto 6, §1.21).
+const todoToolsHint = "Coi modelli Claude 5 Claude Code tiene spenti gli strumenti dei compiti (TaskCreated/TaskCompleted non scattano, il riquadro «Compiti» resta vuoto). Per accenderli: monsterterminal-connector hooks install -compiti"
+
 // permissionModeSet è la riga di hooks install quando imposta la modalità dei permessi (§1.21, D1).
 const permissionModeSet = "Modalità dei permessi di Claude Code impostata su «default» (chiede prima di eseguire): in modalità auto le richieste non arriverebbero sul telefono."
 
@@ -318,7 +322,10 @@ func permissionDecision(d agents.Decision) map[string]any {
 
 // cmdHooks installa o toglie gli hook di Claude Code (spec §1.21) o di Codex (`-agent codex`, §1.23),
 // con la domanda di consenso.
-func (a app) cmdHooks(action, stateDir string, yes bool, agent string) error {
+//
+// Con -compiti (solo install, solo Claude Code; ADR 0410 A9 punto 6) accende anche gli strumenti dei
+// compiti nel blocco env di settings.json; senza, se sono spenti, stampa come accenderli.
+func (a app) cmdHooks(action, stateDir string, yes, compiti bool, agent string) error {
 	home, err := a.home()
 	if err != nil {
 		return err
@@ -326,6 +333,9 @@ func (a app) cmdHooks(action, stateDir string, yes bool, agent string) error {
 	path, ok := agents.HooksPathFor(agent, home, a.getenv("CODEX_HOME"))
 	if !ok {
 		return fmt.Errorf("hooks: agente %q sconosciuto (claude-code oppure codex)", agent)
+	}
+	if compiti && (action != "install" || agent != protocol.AgentClaude) {
+		return errors.New("hooks: -compiti vale solo con hooks install di Claude Code")
 	}
 	label := agentLabel(agent)
 	switch action {
@@ -354,7 +364,7 @@ func (a app) cmdHooks(action, stateDir string, yes bool, agent string) error {
 	summaryBefore := agent != protocol.AgentClaude || agents.SummaryHooksInstalled(path)
 	if agents.InstalledFor(agent, path) && summaryBefore && (agent != protocol.AgentClaude || !agents.PermissionModeNeedsFix(path)) {
 		fmt.Fprintf(a.stdout, "Le notifiche di %s sono già attive.\n", label)
-		return nil
+		return a.todoTools(path, agent, compiti)
 	}
 	if !yes {
 		fmt.Fprintf(a.stdout, "Ho trovato %s: attivo le notifiche? [S/n] ", label)
@@ -396,11 +406,43 @@ func (a app) cmdHooks(action, stateDir string, yes bool, agent string) error {
 	if agent == protocol.AgentClaude && !summaryBefore {
 		fmt.Fprintln(a.stdout, summaryHooksAdded)
 	}
+	if err := a.todoTools(path, agent, compiti); err != nil {
+		return err
+	}
 	if agent == protocol.AgentCodex {
 		// §1.23 «Fiducia agli hook» (decisione BOSS 2026-11-29): finché la persona non li approva, Codex
 		// ignora hooks.json e la card non riceve nulla; il connettore non può darla al posto suo.
 		fmt.Fprintln(a.stdout, "Codex esegue gli hook solo dopo che li hai approvati: nella TUI digita /hooks e dai fiducia a quelli di monsterterminal-connector. L'attesa della risposta dalla card è di 120 secondi (regolabile nel pannello del server); poi la domanda torna al terminale.")
 	}
+	return nil
+}
+
+// todoTools è la coda di hooks install per Claude Code (ADR 0410 A9 punto 6, §1.21): con -compiti scrive
+// CLAUDE_CODE_ENABLE_TODO_TOOLS=true nel blocco env di settings.json (copia di sicurezza di
+// writeSettings), senza stampa todoToolsHint se la variabile manca. Codex non c'entra.
+func (a app) todoTools(path, agent string, compiti bool) error {
+	if agent != protocol.AgentClaude {
+		return nil
+	}
+	if !compiti {
+		if !agents.TodoToolsEnabled(path) {
+			fmt.Fprintln(a.stdout, todoToolsHint)
+		}
+		return nil
+	}
+	changed, backup, err := agents.EnableTodoTools(path, a.now())
+	if err != nil {
+		return fmt.Errorf("hooks install -compiti: %w", err)
+	}
+	if !changed {
+		fmt.Fprintf(a.stdout, "Compiti già accesi: %s=true nel blocco env di %s.\n", agents.TodoToolsEnv, path)
+		return nil
+	}
+	msg := fmt.Sprintf("Compiti accesi: %s=true nel blocco env di %s", agents.TodoToolsEnv, path)
+	if backup != "" {
+		msg += fmt.Sprintf(" (copia di prima: %s)", backup)
+	}
+	fmt.Fprintln(a.stdout, msg+". Vale per le sessioni di Claude Code avviate da ora.")
 	return nil
 }
 

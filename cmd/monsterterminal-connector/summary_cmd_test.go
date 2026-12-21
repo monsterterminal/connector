@@ -317,6 +317,86 @@ func TestHooksInstallAggiungeGliHookDeiCompiti(t *testing.T) {
 	}
 }
 
+// [#26 asse B] ADR 0410 A9 punto 6 (§1.21): senza -compiti hooks install non tocca il blocco env e dice
+// come accendere i compiti; con -compiti scrive CLAUDE_CODE_ENABLE_TODO_TOOLS=true con la copia di
+// sicurezza, lascia le altre chiavi, e la seconda volta dice «già accesi». Opt-in: mai senza il flag.
+func TestHooksInstallCompiti(t *testing.T) {
+	h := newHarness(t)
+	settings := conClaude(t, h, true)
+	user := `{"model":"opus","env":{"FOO":"bar"}}`
+	if err := os.MkdirAll(settings[:strings.LastIndex(settings, "/")], 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(user), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reset := func() {
+		h.stdout.mu.Lock()
+		h.stdout.b.Reset()
+		h.stdout.mu.Unlock()
+	}
+	// Senza flag: hook installati, env intatto, la riga che spiega il caso.
+	if code := h.hooks(t, "install", "-yes"); code != exitOK {
+		t.Fatalf("install: %d %s", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), todoToolsHint) || agents.TodoToolsEnabled(settings) {
+		t.Fatalf("senza -compiti: %q", h.stdout.String())
+	}
+	var m map[string]any
+	raw, _ := os.ReadFile(settings)
+	_ = json.Unmarshal(raw, &m)
+	if env := m["env"].(map[string]any); len(env) != 1 || env["FOO"] != "bar" {
+		t.Fatalf("env toccato senza -compiti: %v", env)
+	}
+	if todoToolsHint != "Coi modelli Claude 5 Claude Code tiene spenti gli strumenti dei compiti (TaskCreated/TaskCompleted non scattano, il riquadro «Compiti» resta vuoto). Per accenderli: monsterterminal-connector hooks install -compiti" {
+		t.Fatal("riga dei compiti cambiata")
+	}
+	// Con -compiti sugli hook già attivi: scrive, copia, altre chiavi intatte.
+	reset()
+	if code := h.hooks(t, "install", "-yes", "-compiti"); code != exitOK {
+		t.Fatalf("install -compiti: %d %s", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	if !strings.Contains(out, "già attive") || !strings.Contains(out, "Compiti accesi: CLAUDE_CODE_ENABLE_TODO_TOOLS=true nel blocco env di "+settings+" (copia di prima: ") || strings.Contains(out, todoToolsHint) {
+		t.Fatalf("stdout: %q", out)
+	}
+	if !agents.TodoToolsEnabled(settings) {
+		t.Fatal("variabile non scritta")
+	}
+	m = nil
+	raw, _ = os.ReadFile(settings)
+	_ = json.Unmarshal(raw, &m)
+	if env := m["env"].(map[string]any); env["FOO"] != "bar" || m["model"] != "opus" || !agents.Installed(settings) {
+		t.Fatalf("file dopo: %s", raw)
+	}
+	backup := out[strings.Index(out, "(copia di prima: ")+len("(copia di prima: "):]
+	backup = backup[:strings.Index(backup, ")")]
+	// La copia è il file di prima: senza la variabile (se install e -compiti cadono nello stesso secondo
+	// è quella del file dell'utente, presa dalla prima scrittura, e resta quella).
+	if b, err := os.ReadFile(backup); err != nil || !strings.Contains(string(b), `"FOO"`) || strings.Contains(string(b), agents.TodoToolsEnv) {
+		t.Fatalf("copia di sicurezza %s: %s %v", backup, b, err)
+	}
+	// Seconda volta: già accesi, nessuna scrittura; e senza flag nessuna riga sui compiti.
+	reset()
+	if code := h.hooks(t, "install", "-yes", "-compiti"); code != exitOK || !strings.Contains(h.stdout.String(), "Compiti già accesi") {
+		t.Fatalf("seconda volta: %d %q", code, h.stdout.String())
+	}
+	reset()
+	if code := h.hooks(t, "install", "-yes"); code != exitOK || strings.Contains(h.stdout.String(), todoToolsHint) {
+		t.Fatalf("accesi, senza flag: %d %q", code, h.stdout.String())
+	}
+	// -compiti vale solo con install di Claude Code.
+	if code := h.hooks(t, "remove", "-compiti"); code != exitError {
+		t.Fatalf("remove -compiti: %d", code)
+	}
+	if code := h.hooks(t, "install", "-agent", "codex", "-compiti"); code != exitError {
+		t.Fatalf("codex -compiti: %d", code)
+	}
+	if !agents.Installed(settings) || !agents.TodoToolsEnabled(settings) {
+		t.Fatal("un -compiti rifiutato ha toccato il file")
+	}
+}
+
 // summaryMaterial: Stop → testo tagliato a 2000 rune con l'avviso; TaskCreated/TaskCompleted → titolo a
 // 200 rune, stato; Codex → solo il percorso del rollout; UserPromptSubmit e il resto → nulla.
 func TestSummaryMaterial(t *testing.T) {
