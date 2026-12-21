@@ -23,6 +23,15 @@
   accesi»); un `env` che non è un oggetto non si tocca. Senza il flag, se la variabile manca, stampa come
   accenderli. `hooks remove` non la toglie. Due scritture di `settings.json` nello stesso secondo (gli
   hook, poi il blocco `env`) non sovrascrivono più la copia di sicurezza: resta quella del file di prima.
+- **Catalogo: aiutante `catalog link <binario> <nome>`** (ADR 0410 A9 punto 9, §1.9): `catalog path-add`
+  scrive solo in `~/.profile` e vale per le shell di login nuove, quindi nelle sessioni tmux già aperte
+  `opencode` e `codex` non si trovano. `catalog link` crea il collegamento `~/.local/bin/<nome>` → binario
+  (cartella creata 0755 se manca): bersaglio nella home anche risolti i collegamenti, file regolare
+  eseguibile; nome di un solo segmento (lettere, cifre, `. _ + -`, al massimo 64 caratteri, senza punto o
+  trattino in testa). Idempotente; un collegamento che punta altrove si sostituisce in modo atomico; un
+  file o una cartella dell'utente con quel nome restano come sono («esiste già e non è un collegamento del
+  catalogo: non lo tocco»). Ogni scrittura passa da `os.Root` sulla home, come `write-default`. Le ricette
+  v4 di OpenCode e Codex che lo usano arrivano in una PR a parte, con la firma del BOSS.
 
 ## v0.12.0 — non datata
 
