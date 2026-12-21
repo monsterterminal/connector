@@ -16,6 +16,12 @@
   spento dallo spazio di lavoro»); con `true` riprende se ha `summary=yes` nel file dell'host (log
   «Resoconto acceso»). Un corpo fuori schema riceve `MESSAGE_INVALID` e il consenso resta com'era. Il
   banco finto ha `PushSpaceSummary` e il comando `space-summary` di `mt-fakeserver`.
+- **Codex senza piano lo dice** (ADR 0410 A9 punto 7, §1.8, §2.17): quando il rollout non contiene
+  `update_plan` (Codex 0.172.0 non offre lo strumento in sessione singola) il connettore emette
+  `agent.summary` con `kind: plan`, `items` vuoto e `reason: no-plan-tool` invece di tacere. Solo allo
+  `Stop`, non a ogni `PostToolUse`, e una volta per sessione finché non compare un piano vero (che lo
+  riarma); la sessione dimenticata o il consenso spento azzerano. Il log «resoconto inviato» porta
+  `motivo=no-plan-tool`.
 
 ## v0.12.0 — non datata
 

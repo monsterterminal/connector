@@ -76,6 +76,11 @@ type sessionSummary struct {
 	timers    map[string]*time.Timer // timer armato alla fine della finestra, per kind
 	lastEmit  map[string]time.Time
 	offLogged bool
+	// planEvent è l'evento di Codex dell'ultima offerta del piano (Stop o PostToolUse); noPlanSent dice
+	// che il «no-plan-tool» è già partito e non va ripetuto finché non compare un piano vero (ADR 0410
+	// A9 punto 7).
+	planEvent  string
+	noPlanSent bool
 }
 
 func newSessionSummary() *sessionSummary {
@@ -229,6 +234,7 @@ func (s *Summaries) Handle(m HookMessage, h HookSummary) {
 		kind = protocol.SummaryTasks
 	case agent == protocol.AgentCodex && h.TranscriptPath != "" && s.cfg.CodexRoot != "":
 		ss.planPath = h.TranscriptPath
+		ss.planEvent = m.Event
 		kind = protocol.SummaryPlan
 	default:
 		s.mu.Unlock()
@@ -284,22 +290,35 @@ func (s *Summaries) emit(session, kind string) {
 		}
 		sum.Truncated = ss.dropped
 	case protocol.SummaryPlan:
-		path, root := ss.planPath, s.cfg.CodexRoot
+		path, root, event := ss.planPath, s.cfg.CodexRoot, ss.planEvent
 		s.mu.Unlock()
 		items, found, err := ReadCodexPlan(path, root)
 		if err != nil {
 			s.log.Info("piano di Codex non letto", "sessione", session, "motivo", err.Error())
 			return
 		}
-		if !found {
-			return
-		}
-		sum.Items, sum.Source = items, protocol.SummarySourceRollout
 		s.mu.Lock()
-		if s.sessions[session] == nil || !(s.cfg.Host && s.space) {
+		ss = s.sessions[session]
+		if ss == nil || !(s.cfg.Host && s.space) {
 			s.mu.Unlock()
 			return
 		}
+		sum.Source = protocol.SummarySourceRollout
+		if found {
+			sum.Items = items
+			ss.noPlanSent = false
+			break
+		}
+		// Rollout senza update_plan (Codex 0.172.0 non offre lo strumento in sessione singola, collaudo
+		// L4 del 21/12): invece di tacere si dice «no-plan-tool» (schemi 0.15.0, ADR 0410 A9 punto 7),
+		// solo allo Stop — a turno finito, non a ogni PostToolUse — e una volta per sessione finché non
+		// compare un piano vero. Forget e lo spegnimento del consenso azzerano (la sessione sparisce).
+		if event != "Stop" || ss.noPlanSent {
+			s.mu.Unlock()
+			return
+		}
+		ss.noPlanSent = true
+		sum.Items, sum.Reason = []protocol.SummaryItem{}, protocol.SummaryReasonNoPlanTool
 	}
 	s.mu.Unlock()
 	sum = protocol.FitSummary(sum)
@@ -312,7 +331,11 @@ func (s *Summaries) emit(session, kind string) {
 		return
 	}
 	raw, _ := json.Marshal(sum)
-	s.log.Info("resoconto inviato", "sessione", session, "agente", sum.Agent, "kind", kind, "voci", len(sum.Items), "byte", len(raw), "troncato", sum.Truncated)
+	args := []any{"sessione", session, "agente", sum.Agent, "kind", kind, "voci", len(sum.Items), "byte", len(raw), "troncato", sum.Truncated}
+	if sum.Reason != "" {
+		args = append(args, "motivo", sum.Reason)
+	}
+	s.log.Info("resoconto inviato", args...)
 }
 
 // Forget cancella il resoconto della sessione (SessionEnd, sessione tmux sparita): niente evento.

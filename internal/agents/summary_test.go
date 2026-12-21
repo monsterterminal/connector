@@ -331,6 +331,75 @@ func TestResocontoCodexDalRollout(t *testing.T) {
 	}
 }
 
+// Rollout di Codex senza update_plan (ADR 0410 A9 punto 7, schemi 0.15.0; Codex 0.172.0 in sessione
+// singola): PostToolUse non dice nulla; Stop dice plan vuoto con reason no-plan-tool, una volta sola; un
+// piano vero riporta il piano e riarma il «no-plan-tool»; Forget azzera. Ogni evento rispetta lo schema.
+func TestResocontoCodexSenzaPianoDiceNoPlanTool(t *testing.T) {
+	const senzaPiano = `{"timestamp":"2026-12-21T10:00:00.000Z","type":"session_meta","payload":{"id":"019b","cwd":"/home/u/prj","originator":"codex_cli_rs","cli_version":"0.172.0"}}
+{"timestamp":"2026-12-21T10:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch","call_id":"call_1"}}
+`
+	sessions := t.TempDir() + "/sessions"
+	vuoto := scriviRollout(t, sessions, "vuoto.jsonl", senzaPiano)
+	pieno := scriviRollout(t, sessions, "pieno.jsonl", rolloutFixture)
+	b := newSummaries(t, true, true)
+	b.s.cfg.CodexRoot = sessions
+	codex := func(event, path string) {
+		t.Helper()
+		b.ck.t = b.ck.t.Add(3 * time.Second) // fuori dalla finestra di coalescenza: si emette subito
+		b.s.Handle(HookMessage{Event: event, Session: "codice", Agent: protocol.AgentCodex}, HookSummary{TranscriptPath: path})
+	}
+	noPlan := func(s protocol.AgentSummary) bool {
+		return s.Kind == protocol.SummaryPlan && s.Reason == protocol.SummaryReasonNoPlanTool && s.Items != nil &&
+			len(s.Items) == 0 && s.Source == protocol.SummarySourceRollout && s.Agent == protocol.AgentCodex
+	}
+
+	codex("PostToolUse", vuoto)
+	if n := len(b.j.summaries()); n != 0 {
+		t.Fatalf("PostToolUse senza piano: %d eventi, atteso nessuno", n)
+	}
+	codex("Stop", vuoto)
+	got := b.j.summaries()
+	if len(got) != 1 || !noPlan(got[0]) {
+		t.Fatalf("Stop senza piano: %+v", got)
+	}
+	if err := got[0].Validate(); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(got[0])
+	if !strings.Contains(string(raw), `"reason":"no-plan-tool"`) || !strings.Contains(string(raw), `"items":[]`) {
+		t.Fatalf("serializzato %s", raw)
+	}
+	if !strings.Contains(b.log.String(), "motivo=no-plan-tool") {
+		t.Fatalf("log senza motivo:\n%s", b.log.String())
+	}
+	codex("Stop", vuoto)
+	if n := len(b.j.summaries()); n != 1 {
+		t.Fatalf("secondo Stop senza piano: %d eventi, il no-plan-tool va detto una volta", n)
+	}
+	codex("PostToolUse", pieno)
+	got = b.j.summaries()
+	if len(got) != 2 || got[1].Reason != "" || len(got[1].Items) != 4 {
+		t.Fatalf("piano vero: %+v", got)
+	}
+	codex("Stop", vuoto)
+	got = b.j.summaries()
+	if len(got) != 3 || !noPlan(got[2]) {
+		t.Fatalf("Stop senza piano dopo un piano vero: %+v", got)
+	}
+	// Forget azzera: la sessione rinata lo dice di nuovo al primo Stop.
+	b.s.Forget("codice")
+	codex("Stop", vuoto)
+	got = b.j.summaries()
+	if len(got) != 4 || !noPlan(got[3]) {
+		t.Fatalf("dopo Forget: %+v", got)
+	}
+	for i, s := range got {
+		if err := s.Validate(); err != nil {
+			t.Fatalf("evento %d fuori schema: %v", i, err)
+		}
+	}
+}
+
 // Offers: solo gli eventi che portano materiale; mai UserPromptSubmit, mai il livello generico.
 func TestResocontoOffers(t *testing.T) {
 	for _, c := range []struct {
