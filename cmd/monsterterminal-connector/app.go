@@ -122,6 +122,7 @@ func (a app) run(ctx context.Context, args []string) int {
 	replace := fs.Bool("replace", false, "register: sostituisce l'host registrato su questa macchina (serve il suo token attuale)")
 	check := fs.Bool("check", false, "register: verifica, senza consumare il token, se l'host registrato qui è dello spazio del token di installazione")
 	yes := fs.Bool("yes", false, "hooks install: risponde sì alla domanda di consenso senza terminale")
+	compiti := fs.Bool("compiti", false, "hooks install: accende gli strumenti dei compiti di Claude Code (CLAUDE_CODE_ENABLE_TODO_TOOLS=true nel blocco env di settings.json)")
 	agent := fs.String("agent", protocol.AgentClaude, "hook, hooks: l'agente dell'hook (claude-code oppure codex, §1.23)")
 	serviceUser := fs.String("service-user", "", "apply-update, rollback-check: l'utente del servizio del connettore (User= dell'unità); la cartella di stato deve essere sua")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -185,7 +186,7 @@ func (a app) run(ctx context.Context, args []string) int {
 	case "version":
 		fmt.Fprintln(a.stdout, version)
 	case "hooks":
-		err = a.cmdHooks(fs.Arg(0), *stateDir, *yes, *agent)
+		err = a.cmdHooks(fs.Arg(0), *stateDir, *yes, *compiti, *agent)
 	case "catalog":
 		err = a.cmdCatalog(fs.Args())
 	case "apply-update":
@@ -216,7 +217,7 @@ func (a app) run(ctx context.Context, args []string) int {
 }
 
 func (a app) usage() {
-	fmt.Fprintln(a.stderr, "uso: monsterterminal-connector register [-replace|-check]|run [-config FILE]|version|hooks install [-agent codex] [-yes]|hooks remove [-agent codex]|catalog path-add CARTELLA|catalog extract ARCHIVIO CARTELLA|catalog write-default FILE CONTENUTO|config set CHIAVE VALORE|config get [CHIAVE]|apply-update|rollback-check [-server URL] [-token-file PERCORSO] [-state-dir CARTELLA]")
+	fmt.Fprintln(a.stderr, "uso: monsterterminal-connector register [-replace|-check]|run [-config FILE]|version|hooks install [-agent codex] [-yes] [-compiti]|hooks remove [-agent codex]|catalog path-add CARTELLA|catalog extract ARCHIVIO CARTELLA|catalog write-default FILE CONTENUTO|config set CHIAVE VALORE|config get [CHIAVE]|apply-update|rollback-check [-server URL] [-token-file PERCORSO] [-state-dir CARTELLA]")
 }
 
 func (a app) client(timeout time.Duration) *http.Client {

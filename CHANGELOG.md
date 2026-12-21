@@ -15,6 +15,14 @@
   Ripara anche il file che un `tee -a` ha lasciato con la chiave ripetuta (rifiutato dal parser, host
   fermo): le righe della chiave collassano in una. `user`, `server` e `installed_version` si leggono con
   `config get` ma `config set` non le scrive (le scrive l'installatore e `run` non le usa per decidere).
+- **`hooks install -compiti`** (ADR 0410 A9 punto 6, §1.21): Claude Code 2.1.332-2.1.353 con un modello
+  Claude 5 tiene spenti gli strumenti dei compiti, quindi `TaskCreated`/`TaskCompleted` non scattano e il
+  riquadro «Compiti» resta vuoto. Con `-compiti` (opt-in, solo install di Claude Code) il connettore scrive
+  `CLAUDE_CODE_ENABLE_TODO_TOOLS=true` nel blocco `env` di `~/.claude/settings.json`, lasciando ogni altra
+  chiave, con la copia di sicurezza `settings.json.monsterterminal-<ts>.bak`; idempotente («Compiti già
+  accesi»); un `env` che non è un oggetto non si tocca. Senza il flag, se la variabile manca, stampa come
+  accenderli. `hooks remove` non la toglie. Due scritture di `settings.json` nello stesso secondo (gli
+  hook, poi il blocco `env`) non sovrascrivono più la copia di sicurezza: resta quella del file di prima.
 
 ## v0.12.0 — non datata
 
