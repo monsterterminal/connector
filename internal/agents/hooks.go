@@ -189,8 +189,21 @@ func writeSettings(path string, m map[string]any, mode os.FileMode, now time.Tim
 	}
 	if old, err := os.ReadFile(path); err == nil {
 		backup = fmt.Sprintf("%s.monsterterminal-%s.bak", path, now.UTC().Format("20060102T150405Z"))
-		if err := os.WriteFile(backup, old, mode); err != nil {
+		// Due scritture nello stesso secondo (hooks install -compiti: gli hook, poi il blocco env) danno
+		// lo stesso nome: la copia che c'è già è il file di prima della prima scrittura, e resta quella.
+		f, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		switch {
+		case errors.Is(err, os.ErrExist):
+		case err != nil:
 			return "", err
+		default:
+			if _, err := f.Write(old); err != nil {
+				f.Close()
+				return "", err
+			}
+			if err := f.Close(); err != nil {
+				return "", err
+			}
 		}
 	}
 	raw, err := json.MarshalIndent(m, "", "  ")

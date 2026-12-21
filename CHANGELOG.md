@@ -19,6 +19,33 @@
   tmux (riceve le righe in fondo, dove sta la riga d'inserimento dell'agente: condizione del BOSS, provata
   con tmux vero); nessun `ignore-size` sui client del PC. Il client tmux di un canale chiuso o caduto era
   già staccato: ora c'è il test.
+- **`config set` e `config get`** (ADR 0410 A9 punto 4, spec §1.11 emendata): `monsterterminal-connector
+  config set summary yes|no` (e `auto_update`, `catalog_install`) valida col parser di `run`, rimpiazza la
+  riga della chiave conservando commenti e ordine (o la aggiunge in coda; il file assente nasce con le righe
+  di commento di install.sh) e riscrive il file in modo atomico (temporaneo nella stessa cartella con
+  permessi e proprietario del file, fsync, rename). Idempotente: con il valore già in vigore non scrive e lo
+  dice. Non riavvia nulla: stampa `sudo systemctl restart monsterterminal-connector`. Senza i diritti per
+  scrivere esce con «serve root: sudo monsterterminal-connector config set …» prima di toccare il file.
+  Ripara anche il file che un `tee -a` ha lasciato con la chiave ripetuta (rifiutato dal parser, host
+  fermo): le righe della chiave collassano in una. `user`, `server` e `installed_version` si leggono con
+  `config get` ma `config set` non le scrive (le scrive l'installatore e `run` non le usa per decidere).
+- **`hooks install -compiti`** (ADR 0410 A9 punto 6, §1.21): Claude Code 2.1.332-2.1.353 con un modello
+  Claude 5 tiene spenti gli strumenti dei compiti, quindi `TaskCreated`/`TaskCompleted` non scattano e il
+  riquadro «Compiti» resta vuoto. Con `-compiti` (opt-in, solo install di Claude Code) il connettore scrive
+  `CLAUDE_CODE_ENABLE_TODO_TOOLS=true` nel blocco `env` di `~/.claude/settings.json`, lasciando ogni altra
+  chiave, con la copia di sicurezza `settings.json.monsterterminal-<ts>.bak`; idempotente («Compiti già
+  accesi»); un `env` che non è un oggetto non si tocca. Senza il flag, se la variabile manca, stampa come
+  accenderli. `hooks remove` non la toglie. Due scritture di `settings.json` nello stesso secondo (gli
+  hook, poi il blocco `env`) non sovrascrivono più la copia di sicurezza: resta quella del file di prima.
+- **Catalogo: aiutante `catalog link <binario> <nome>`** (ADR 0410 A9 punto 9, §1.9): `catalog path-add`
+  scrive solo in `~/.profile` e vale per le shell di login nuove, quindi nelle sessioni tmux già aperte
+  `opencode` e `codex` non si trovano. `catalog link` crea il collegamento `~/.local/bin/<nome>` → binario
+  (cartella creata 0755 se manca): bersaglio nella home anche risolti i collegamenti, file regolare
+  eseguibile; nome di un solo segmento (lettere, cifre, `. _ + -`, al massimo 64 caratteri, senza punto o
+  trattino in testa). Idempotente; un collegamento che punta altrove si sostituisce in modo atomico; un
+  file o una cartella dell'utente con quel nome restano come sono («esiste già e non è un collegamento del
+  catalogo: non lo tocco»). Ogni scrittura passa da `os.Root` sulla home, come `write-default`. Le ricette
+  v4 di OpenCode e Codex che lo usano arrivano in una PR a parte, con la firma del BOSS.
 
 ## v0.12.0 — non datata
 

@@ -17,7 +17,7 @@ func catalogArgs(action string) int {
 	switch action {
 	case "path-add":
 		return 2
-	case "extract", "write-default":
+	case "extract", "write-default", "link":
 		return 3
 	}
 	return 1
@@ -27,6 +27,8 @@ func catalogArgs(action string) int {
 // riga idempotente in ~/.profile, `catalog extract <archivio> <cartella>` apre un tar.gz o uno zip,
 // `catalog write-default <file> <contenuto>` scrive una configurazione di partenza solo se il file non
 // c'è (TD-MT-RICETTA-OPENCODE-PERMESSI: OpenCode senza permessi su «chiedi» non manda nessuna card).
+// `catalog link <binario> <nome>` crea il collegamento ~/.local/bin/<nome> → <binario> (ADR 0410 A9
+// punto 9): path-add vale solo per le shell di login nuove, il collegamento anche per le sessioni aperte.
 // Le cartelle, l'archivio e il file, se relativi, si intendono dalla home dell'utente del connettore.
 func (a app) cmdCatalog(args []string) error {
 	home, err := a.home()
@@ -70,8 +72,20 @@ func (a app) cmdCatalog(args []string) error {
 			fmt.Fprintf(a.stdout, "Già presente %s: lasciato com'è\n", path)
 		}
 		return nil
+	case "link":
+		changed, path, err := catalog.Link(home, args[1], args[2])
+		if err != nil {
+			return fmt.Errorf("catalog link: %w", err)
+		}
+		target, _ := os.Readlink(path)
+		if changed {
+			fmt.Fprintf(a.stdout, "Collegato %s → %s\n", path, target)
+		} else {
+			fmt.Fprintf(a.stdout, "Già collegato %s → %s\n", path, target)
+		}
+		return nil
 	}
-	return errors.New("catalog: azione sconosciuta (path-add CARTELLA, extract ARCHIVIO CARTELLA oppure write-default FILE CONTENUTO)")
+	return errors.New("catalog: azione sconosciuta (path-add CARTELLA, extract ARCHIVIO CARTELLA, write-default FILE CONTENUTO oppure link BINARIO NOME)")
 }
 
 // detect rileva gli agenti dell'host: nel PATH del servizio, nelle cartelle aggiunte con path-add e

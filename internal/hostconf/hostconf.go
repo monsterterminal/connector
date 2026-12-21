@@ -82,34 +82,46 @@ func Parse(r io.Reader) (Config, error) {
 			return Default(), fmt.Errorf("riga %d: chiave %q ripetuta", n, key)
 		}
 		seen[key] = true
-		switch key {
-		case "auto_update", "catalog_install", "summary":
-			b, err := parseBool(value)
-			if err != nil {
-				return Default(), fmt.Errorf("riga %d: %s: %w", n, key, err)
-			}
-			switch key {
-			case "auto_update":
-				cfg.AutoUpdate = b
-			case "catalog_install":
-				cfg.CatalogInstall = b
-			case "summary":
-				cfg.Summary = b
-			}
-		case "user":
-			cfg.User = value
-		case "server":
-			cfg.Server = value
-		case "installed_version":
-			cfg.InstalledVersion = value
-		default:
-			return Default(), fmt.Errorf("riga %d: chiave sconosciuta %q", n, key)
+		if err := applyKey(&cfg, key, value); err != nil {
+			return Default(), fmt.Errorf("riga %d: %w", n, err)
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return Default(), err
 	}
 	return cfg, nil
+}
+
+// ErrUnknownKey è la chiave che il file non conosce.
+var ErrUnknownKey = errors.New("chiave sconosciuta")
+
+// applyKey interpreta una coppia chiave=valore già ripulita dagli spazi: è l'unico punto che conosce
+// le chiavi, così il file letto da run e il valore scritto da `config set` passano dalla stessa regola.
+func applyKey(cfg *Config, key, value string) error {
+	switch key {
+	case "auto_update", "catalog_install", "summary":
+		b, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		switch key {
+		case "auto_update":
+			cfg.AutoUpdate = b
+		case "catalog_install":
+			cfg.CatalogInstall = b
+		case "summary":
+			cfg.Summary = b
+		}
+	case "user":
+		cfg.User = value
+	case "server":
+		cfg.Server = value
+	case "installed_version":
+		cfg.InstalledVersion = value
+	default:
+		return fmt.Errorf("%w %q", ErrUnknownKey, key)
+	}
+	return nil
 }
 
 func parseBool(v string) (bool, error) {
