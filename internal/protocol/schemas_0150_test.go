@@ -142,7 +142,7 @@ func TestSchemi0150SpaceSummary(t *testing.T) {
 	}
 	props := s0150Props(t, sch)
 	typ, _ := props["type"].(map[string]any)
-	if typ["const"] != "space.summary" || typ["const"] != TypeSpaceSummary {
+	if typ["const"] != TypeSpaceSummary || TypeSpaceSummary != "space.summary" {
 		t.Errorf("space.summary: type.const %v, atteso %q (TypeSpaceSummary)", typ["const"], TypeSpaceSummary)
 	}
 	var req []string
