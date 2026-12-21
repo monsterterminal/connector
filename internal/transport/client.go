@@ -91,6 +91,10 @@ type Config struct {
 	OnConfig func(protocol.HostConfig)
 	Logger   *slog.Logger
 	Now      func() time.Time
+	// OnSpaceSummary è chiamata a ogni space.summary valido (schemi 0.15.0, ADR 0410 A9 punto 5): il
+	// consenso dello spazio al Resoconto cambiato da vivo, che vale quanto welcome.summary fino al
+	// prossimo welcome. Il messaggio non ha risposta.
+	OnSpaceSummary func(enabled bool)
 
 	// Events è il giornale degli eventi da consegnare (§1.12); nil = nessun evento.
 	Events EventStore
@@ -445,6 +449,17 @@ func handleMessage(ctx context.Context, cfg *Config, w *writer, st *syncState, d
 		}
 		if cfg.OnConfig != nil {
 			cfg.OnConfig(u.Config)
+		}
+	case protocol.TypeSpaceSummary:
+		// Schemi 0.15.0 (ADR 0410 A9 punto 5, §2.17): senza risposta, come config.update; un corpo fuori
+		// schema riceve MESSAGE_INVALID e il consenso resta quello di prima.
+		u, err := protocol.DecodeSpaceSummary(env.Body)
+		if err != nil {
+			reply(ctx, cfg, w, env.ID, protocol.CodeMessageInvalid, err.Error())
+			return nil
+		}
+		if cfg.OnSpaceSummary != nil {
+			cfg.OnSpaceSummary(u.Enabled)
 		}
 	case protocol.TypeEventsAck:
 		a, err := protocol.DecodeEventsAck(env.Body)

@@ -19,7 +19,7 @@ import (
 const Version = 1
 
 // SchemaVersion è la versione degli schemi JSON che questo codice implementa (§1.19).
-const SchemaVersion = "0.14.0"
+const SchemaVersion = "0.15.0"
 
 // HeaderSchema dichiara al backend la versione degli schemi, su POST /v1/register e sull'upgrade
 // di GET /v1 (§1.15, ADR 0418 D5). Il backend decide da QUESTO header, chiamata per chiamata, se la
@@ -36,8 +36,8 @@ const (
 	TypeConfigUpdate = "config.update"
 	TypeError        = "error"
 	// TypeSpaceSummary, dagli schemi 0.15.0 (ADR 0410 A9, §2.17): il consenso dello spazio al Resoconto
-	// cambiato da vivo. Il backend lo manda solo a chi dichiara schemi ≥ 0.15.0: finché SchemaVersion
-	// resta 0.14.0 questo connettore non lo riceve, e se lo ricevesse risponderebbe TYPE_UNKNOWN.
+	// cambiato da vivo. Il backend lo manda solo a chi dichiara schemi ≥ 0.15.0, come questo connettore
+	// dalla v0.12.1; senza risposta, come config.update (transport.handleMessage).
 	TypeSpaceSummary = "space.summary"
 )
 
@@ -318,6 +318,21 @@ type ConfigUpdate struct {
 // agent.summary; con Enabled vero riprende, se summary=yes nel file dell'host.
 type SpaceSummary struct {
 	Enabled bool `json:"enabled"`
+}
+
+// DecodeSpaceSummary decodifica space.summary: corpo chiuso, enabled obbligatorio (schemi 0.15.0). Un
+// corpo senza enabled non vale «spento»: è un messaggio fuori schema.
+func DecodeSpaceSummary(body []byte) (SpaceSummary, error) {
+	var raw struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := DecodeStrict(body, &raw); err != nil {
+		return SpaceSummary{}, err
+	}
+	if raw.Enabled == nil {
+		return SpaceSummary{}, invalid("space.summary: enabled mancante")
+	}
+	return SpaceSummary{Enabled: *raw.Enabled}, nil
 }
 
 // ErrorBody è il corpo di error (§1.5).

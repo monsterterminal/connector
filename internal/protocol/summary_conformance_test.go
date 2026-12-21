@@ -1,14 +1,16 @@
 // Test di corrispondenza alla specifica (regola #26, asse B). Contratto verificato: ADR 0410 A7
 // (decisioni 1, 2, 3, 4 e vincolo F4.4), spec monsterterminal-saas.md §1.6 (hello.capabilities,
 // welcome.summary), §1.8 «Testo con consenso» (riga agent.summary, permissionMode), §1.21 «Modalità dei
-// permessi», schemi 0.14.0 letti DAVVERO da schemas/0.14.0 (il repo non ha una libreria JSON-Schema:
-// la conformità si prova per enumerazione di proprietà, enum e massimi, come opencode/conformance_test.go).
-//   - l'oggetto agent.summary è CHIUSO: session, agent, kind, items, text, source, truncated e nient'altro;
+// permessi», schemi letti DAVVERO dalla cartella di SchemaVersion, 0.15.0 dalla v0.12.1 (il repo non ha
+// una libreria JSON-Schema: la conformità si prova per enumerazione di proprietà, enum e massimi, come
+// opencode/conformance_test.go).
+//   - l'oggetto agent.summary è CHIUSO: session, agent, kind, items, text, source, truncated, reason (dalla
+//     0.15.0, ADR 0410 A9 punto 7) e nient'altro;
 //     nessuna proprietà somiglia a output, buffer, capture, transcript, prompt (F4.4);
 //   - gli enum di kind, source, status e i massimi (50, 200, 2000) sono quelli delle costanti Go;
 //   - permissionMode in agent.state ha l'insieme chiuso di PermissionModes, nello stesso ordine;
 //   - la capacità summary è nell'enum di hello.capabilities; welcome.summary è un booleano facoltativo;
-//   - SchemaVersion è la cartella 0.14.0 che porta questi schemi.
+//   - SchemaVersion è la cartella 0.15.0 che porta questi schemi.
 package protocol
 
 import (
@@ -58,8 +60,8 @@ func campiJSON(v any) []string {
 
 // A7 decisione 2 e F4.4: oggetto chiuso, proprietà e massimi uguali fra schema e codice.
 func TestCorrispondenzaAgentSummaryConLoSchema(t *testing.T) {
-	if SchemaVersion != "0.14.0" {
-		t.Fatalf("SchemaVersion %q: agent.summary è degli schemi 0.14.0", SchemaVersion)
+	if SchemaVersion != "0.15.0" {
+		t.Fatalf("SchemaVersion %q: agent.summary con reason è degli schemi 0.15.0", SchemaVersion)
 	}
 	sch := leggiSchema(t, filepath.Join("events", "agent.summary.json"))
 	if sch["additionalProperties"] != false {
@@ -70,7 +72,7 @@ func TestCorrispondenzaAgentSummaryConLoSchema(t *testing.T) {
 	for k := range props {
 		names = append(names, k)
 	}
-	want := []string{"session", "agent", "kind", "items", "text", "source", "truncated"}
+	want := []string{"session", "agent", "kind", "items", "text", "source", "truncated", "reason"}
 	if len(names) != len(want) {
 		t.Fatalf("proprietà dello schema %v, attese %v", names, want)
 	}
@@ -79,14 +81,9 @@ func TestCorrispondenzaAgentSummaryConLoSchema(t *testing.T) {
 			t.Fatalf("manca %q nello schema", w)
 		}
 	}
+	// reason viene dagli schemi 0.15.0 (ADR 0410 A9) ed è l'ultimo campo dello struct; omitempty: un
+	// resoconto senza reason serializza come in 0.14.0 (schemas_0150_test.go).
 	got := campiJSON(AgentSummary{})
-	// reason viene dagli schemi 0.15.0 (ADR 0410 A9) ed è l'ultimo campo dello struct: qui si confrontano
-	// gli schemi dichiarati (0.14.0), che non lo conoscono; la corrispondenza con la 0.15.0 sta in
-	// schemas_0150_test.go. omitempty: un resoconto senza reason serializza come in 0.14.0.
-	if len(got) == 0 || got[len(got)-1] != "reason" {
-		t.Fatalf("campi dello struct Go %v: atteso reason in coda (schemi 0.15.0)", got)
-	}
-	got = got[:len(got)-1]
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("campi dello struct Go %v, attesi %v (stesso ordine dello schema)", got, want)
 	}

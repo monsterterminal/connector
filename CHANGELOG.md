@@ -4,7 +4,18 @@
 
 - **Schemi 0.15.0** (ADR 0410 A9, collaudo L4 del 21/12/2026): `space.summary` backend→connettore (consenso
   dello spazio da vivo, due direzioni), `reason: no-plan-tool` in `agent.summary`, `default: 120` in
-  `host-config`; il connettore dichiara ancora 0.14.0 finché il lotto v0.12.1 non gestisce `space.summary`.
+  `host-config`. Dalla v0.12.1 il connettore **dichiara 0.15.0** (`SchemaVersion`, header
+  `X-MonsterTerminal-Schema` su register e upgrade).
+- **Vincolo di rilascio**: il backend con `CONNECTOR_SCHEMA_VERSION 0.15.0` deve essere in produzione
+  PRIMA del tag v0.12.1, perché un connettore che dichiara 0.15.0 sia accettato. Il tag è del BOSS;
+  l'import nel registro delle release segue il tag.
+- **Resoconto acceso e spento da vivo** (ADR 0410 A9 punto 5, §2.17; collaudo L4 del 21/12: il cliente
+  accendeva l'interruttore e non succedeva niente fino a un riavvio del connettore). Il connettore
+  gestisce `space.summary {enabled}`, senza risposta come `config.update`: vale quanto `welcome.summary`
+  fino al prossimo welcome. Con `false` cancella il testo in memoria e smette di emettere (log «Resoconto
+  spento dallo spazio di lavoro»); con `true` riprende se ha `summary=yes` nel file dell'host (log
+  «Resoconto acceso»). Un corpo fuori schema riceve `MESSAGE_INVALID` e il consenso resta com'era. Il
+  banco finto ha `PushSpaceSummary` e il comando `space-summary` di `mt-fakeserver`.
 
 ## v0.12.0 — non datata
 

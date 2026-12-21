@@ -429,6 +429,10 @@ func (a app) cmdRun(ctx context.Context, log *slog.Logger, server, tokenFile, st
 		upd.SetBackendAutoUpdate(c.AutoUpdate)
 		requests.SetCodexWait(c.CodexHookWait())
 	}
+	// Il consenso dello spazio cambiato da vivo (schemi 0.15.0, ADR 0410 A9 punto 5): vale quanto
+	// welcome.summary fino al prossimo welcome. Spento cancella il testo in memoria; acceso riprende solo
+	// con summary=yes nel file dell'host.
+	cfg.OnSpaceSummary = func(on bool) { summaries.SetSpaceConsent(on) }
 	if a.configure != nil {
 		a.configure(&cfg)
 	}

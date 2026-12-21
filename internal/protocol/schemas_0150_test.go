@@ -9,8 +9,8 @@
 //   - space.summary ha corpo chiuso { enabled: boolean } obbligatorio, e lo struct Go lo rispecchia;
 //   - agent.summary 0.15.0 ha reason (enum no-plan-tool) solo con kind plan e items vuoto, la 0.14.0 no;
 //   - host-config annota default 120 per codexHookWaitSeconds (la 0.14.0 ancora 60);
-//   - SchemaVersion resta 0.14.0: lo porta a 0.15.0 il lotto del connettore v0.12.1, quando gestirà
-//     davvero space.summary.
+//   - SchemaVersion è 0.15.0 dalla v0.12.1 del connettore, che gestisce davvero space.summary
+//     (transport.handleMessage) ed emette reason no-plan-tool (agents.Summaries).
 package protocol
 
 import (
@@ -298,11 +298,27 @@ func TestSchemi0150CodexHookWaitDefault(t *testing.T) {
 	}
 }
 
-// (f) Il connettore dichiara ancora gli schemi 0.14.0: space.summary non è gestito e il backend lo manda solo
-// a chi dichiara ≥ 0.15.0. Il lotto del connettore v0.12.1, che gestirà space.summary, porta SchemaVersion
-// a 0.15.0 e aggiorna questo test.
-func TestSchemi0150SchemaVersionResta0140(t *testing.T) {
-	if SchemaVersion != "0.14.0" {
-		t.Fatalf("SchemaVersion %q: resta 0.14.0 finché il lotto v0.12.1 non gestisce space.summary", SchemaVersion)
+// (f) Dalla v0.12.1 il connettore dichiara gli schemi 0.15.0 (ADR 0410 A9): gestisce space.summary, che il
+// backend manda solo a chi dichiara ≥ 0.15.0, e lo decodifica a corpo chiuso con enabled obbligatorio.
+func TestSchemi0150SchemaVersione(t *testing.T) {
+	if SchemaVersion != "0.15.0" {
+		t.Fatalf("SchemaVersion %q: la v0.12.1 dichiara gli schemi 0.15.0", SchemaVersion)
+	}
+	for _, tc := range []struct {
+		body string
+		want bool
+		ok   bool
+	}{
+		{`{"enabled":true}`, true, true},
+		{`{"enabled":false}`, false, true},
+		{`{}`, false, false},
+		{`{"enabled":null}`, false, false},
+		{`{"enabled":"yes"}`, false, false},
+		{`{"enabled":true,"altro":1}`, false, false},
+	} {
+		got, err := DecodeSpaceSummary([]byte(tc.body))
+		if (err == nil) != tc.ok || (tc.ok && got.Enabled != tc.want) {
+			t.Errorf("DecodeSpaceSummary(%s) = %+v, %v", tc.body, got, err)
+		}
 	}
 }

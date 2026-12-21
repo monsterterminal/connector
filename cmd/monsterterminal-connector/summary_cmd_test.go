@@ -220,6 +220,51 @@ func TestResocontoSpentoSenzaConsenso(t *testing.T) {
 	}
 }
 
+// Consenso dello spazio da vivo, nelle due direzioni (schemi 0.15.0, ADR 0410 A9 punto 5, §2.17): l'host ha
+// summary=yes, il welcome dice spento. space.summary true accende senza ricollegarsi (log «Resoconto
+// acceso», lo Stop arriva come agent.summary); space.summary false spegne (log «spento dallo spazio»,
+// TaskCreated non produce nulla). L'assenza di risposta a space.summary la prova il trasporto
+// (transport/space_summary_test.go).
+func TestResocontoAccesoDaVivoNelleDueDirezioni(t *testing.T) {
+	h, id, stop := startResoconto(t, true, false)
+	defer stop()
+	waitLog := func(what string) {
+		t.Helper()
+		eventually(t, what, func() bool { return strings.Contains(h.stderr.String(), what) })
+	}
+	if n := h.s.PushSpaceSummary(true); n != 1 {
+		t.Fatalf("space.summary mandato a %d host, atteso 1", n)
+	}
+	waitLog("Resoconto acceso")
+	if code, out := h.hook("Stop", "%3", docStop); code != exitOK || out != "" {
+		t.Fatalf("Stop: %d %q", code, out)
+	}
+	eventually(t, "agent.summary dopo l'accensione da vivo", func() bool { return len(h.s.Summaries(id)) == 1 })
+	if got := h.s.Summaries(id)[0]; got.Kind != protocol.SummaryLastMessage || !strings.HasPrefix(got.Text, marcatoreEsito) {
+		t.Fatalf("resoconto %+v", got)
+	}
+
+	if n := h.s.PushSpaceSummary(false); n != 1 {
+		t.Fatalf("space.summary mandato a %d host, atteso 1", n)
+	}
+	waitLog("Resoconto spento dallo spazio di lavoro")
+	for _, step := range []struct{ event, stdin string }{
+		{"TaskCreated", docTaskCreated}, {"UserPromptSubmit", docUserPromptSubmit},
+	} {
+		if code, out := h.hook(step.event, "%3", step.stdin); code != exitOK || out != "" {
+			t.Fatalf("%s: %d %q", step.event, code, out)
+		}
+	}
+	eventually(t, "lavora dopo lo spegnimento", func() bool {
+		st := statiDi(h, id, protocol.AgentClaude)
+		return len(st) > 0 && st[len(st)-1].State == protocol.StateWorking
+	})
+	time.Sleep(200 * time.Millisecond)
+	if n := len(h.s.Summaries(id)); n != 1 {
+		t.Fatalf("%d agent.summary dopo lo spegnimento da vivo, atteso ancora 1", n)
+	}
+}
+
 // D4: hooks install su un file della 0.10.0 (i sette di base) aggiunge solo i due hook dei compiti e lo
 // dice; prima non diceva «già attive»; dopo sì. Il file di Codex non prende eventi dei compiti.
 func TestHooksInstallAggiungeGliHookDeiCompiti(t *testing.T) {
