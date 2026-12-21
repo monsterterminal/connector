@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.12.1 — non datata
+
+- **Schemi 0.15.0** (ADR 0410 A9, collaudo L4 del 21/12/2026): `space.summary` backend→connettore (consenso
+  dello spazio da vivo, due direzioni), `reason: no-plan-tool` in `agent.summary`, `default: 120` in
+  `host-config`; il connettore dichiara ancora 0.14.0 finché il lotto v0.12.1 non gestisce `space.summary`.
+
 ## v0.12.0 — non datata
 
 - **Codex: l'attesa dell'hook di permesso passa da 60 a 120 secondi di default** (decisione BOSS del

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://monsterterminal.com/schemas/connector/0.15.0/messages/backend-to-connector/space.summary.json",
+  "title": "space.summary",
+  "description": "Cambio da vivo del consenso dello spazio al Resoconto (ADR 0410 A9, §2.17): il backend lo manda a ogni connettore collegato dello spazio quando l'owner accende o spegne l'interruttore «Resoconto» (col flag monsterterminal.summary_ui acceso), nelle due direzioni; vale quanto il campo summary del welcome e lo sostituisce fino al prossimo welcome. Senza risposta, come config.update. Solo a connettori che dichiarano schemi ≥ 0.15.0. Con enabled false il connettore cancella il testo in memoria e smette di emettere agent.summary; con enabled true riprende, se summary=yes nel proprio file.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "const": "space.summary"
+    },
+    "id": {
+      "$ref": "../../common.json#/$defs/uuid"
+    },
+    "re": {
+      "$ref": "../../common.json#/$defs/uuid"
+    },
+    "ts": {
+      "$ref": "../../common.json#/$defs/timestamp"
+    },
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "il consenso dello spazio: true acceso, false spento; sostituisce welcome.summary fino al prossimo welcome"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    }
+  },
+  "required": [
+    "type",
+    "id",
+    "ts",
+    "body"
+  ]
+}
