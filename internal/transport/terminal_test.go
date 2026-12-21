@@ -29,6 +29,12 @@ type termRig struct {
 
 func newTermRig(t *testing.T, mod func(*fakeserver.Server)) *termRig {
 	t.Helper()
+	return newTermRigCfg(t, mod, nil)
+}
+
+// newTermRigCfg è newTermRig con una modifica alla configurazione del trasporto (ritmo dell'output).
+func newTermRigCfg(t *testing.T, mod func(*fakeserver.Server), cfgMod func(*transport.Config)) *termRig {
+	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux non installato")
 	}
@@ -48,6 +54,9 @@ func newTermRig(t *testing.T, mod func(*fakeserver.Server)) *termRig {
 		c.Terminal = mgr
 		c.Sleep = realSleep
 		c.Backoff = &transport.Backoff{Min: 20 * time.Millisecond, Max: 100 * time.Millisecond}
+		if cfgMod != nil {
+			cfgMod(c)
+		}
 	})
 	t.Cleanup(func() {
 		tr.r.cancel()
@@ -180,22 +189,60 @@ func TestTerminaleSpegnimento(t *testing.T) {
 }
 
 // Molto output: arriva tutto, in frame da al massimo 64 KiB, e il backend non chiude per troppi
-// messaggi (§1.7, §1.17).
+// messaggi (§1.7, §1.17). Accorpamento (ADR 0410 A9 punto 2): un frame parte o con almeno 4 KiB, o
+// dopo 20 ms dal primo byte in attesa, quindi i frame non superano byte/4 KiB più uno ogni 20 ms del
+// tempo trascorso (più i resti dei tagli a 64 KiB e un margine): non uno per lettura dal pty.
 func TestTerminaleMoltoOutput(t *testing.T) {
 	if testing.Short() {
 		t.Skip("qualche secondo")
 	}
 	tr := newTermRig(t, nil)
+	began := time.Now()
 	tr.open(t, 1, "fiume", true, protocol.ModeInteract)
 	_ = tr.s.SendInput(tr.id, 1, []byte("seq 1 150000; echo fine-$((1+1))-fiume\r"))
 	eventually(t, "tutto l'output", func() bool { return bytes.Contains(tr.s.Output(tr.id, 1), []byte("fine-2-fiume")) })
-	for _, n := range tr.s.OutputFrames(tr.id) {
+	frames := tr.s.OutputFrames(tr.id)
+	elapsed := time.Since(began)
+	payload := 0
+	for _, n := range frames {
 		if n > protocol.FrameHeaderBytes+protocol.MaxOutputChunk {
 			t.Fatalf("frame di %d byte, oltre 64 KiB", n)
 		}
+		payload += n - protocol.FrameHeaderBytes
 	}
+	bound := payload/transport.DefaultOutputEarlyFlush + payload/protocol.MaxOutputChunk + int(elapsed/transport.DefaultOutputFlushDelay) + 10
+	if len(frames) > bound {
+		t.Fatalf("%d frame per %d byte in %v: oltre %d, l'output non si accorpa (un frame ogni 20 ms o 4 KiB)", len(frames), payload, elapsed, bound)
+	}
+	t.Logf("%d frame per %d byte in %v (tetto %d)", len(frames), payload, elapsed, bound)
 	if tr.s.Connects() != 1 {
 		t.Fatalf("collegamenti %d: il backend ha chiuso per troppi messaggi", tr.s.Connects())
+	}
+}
+
+// Il client tmux esce da solo (la shell finisce) con l'output ancora accorpato in coda (ADR 0410 A9
+// punto 2): le ultime righe arrivano al backend, e prima di session.closed; non si buttano.
+func TestFlushSincronoAllaChiusura(t *testing.T) {
+	tr := newTermRigCfg(t, nil, func(c *transport.Config) {
+		// Né partenza a tempo né anticipata: l'output resta in coda finché il canale non si chiude.
+		c.OutputFlushDelay = time.Hour
+		c.OutputEarlyFlush = protocol.MaxOutputChunk
+	})
+	if env := tr.open(t, 1, "breve", true, protocol.ModeInteract); env.Type != protocol.TypeSessionOpened {
+		t.Fatalf("risposta %s %s", env.Type, env.Body)
+	}
+	// La pausa nella shell lascia a tmux il tempo di disegnare la riga prima che la sessione finisca.
+	if err := tr.s.SendInput(tr.id, 1, []byte("echo ultime-$((6*7))-righe; sleep 1; exit\r")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "session.closed al backend", func() bool { return len(tr.s.Closed(tr.id)) > 0 })
+	// Il server finto registra frame e messaggi nell'ordine d'arrivo: se session.closed c'è, le righe
+	// spedite prima ci sono già.
+	if !bytes.Contains(tr.s.Output(tr.id, 1), []byte("ultime-42-righe")) {
+		t.Fatalf("le ultime righe non sono arrivate prima di session.closed: output %q", tr.s.Output(tr.id, 1))
+	}
+	if cl := tr.s.Closed(tr.id); cl[0].Channel != 1 || cl[0].Reason != protocol.ClosedSessionEnded {
+		t.Fatalf("session.closed %+v", cl)
 	}
 }
 
