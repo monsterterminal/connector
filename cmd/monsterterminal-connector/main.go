@@ -7,6 +7,10 @@
 //	                                                registrato qui è dello stesso spazio di lavoro
 //	monsterterminal-connector run [-config FILE]    si collega e resta collegato; legge le impostazioni
 //	                                                del cliente da /etc/monsterterminal/connector.conf
+//	monsterterminal-connector config set CHIAVE yes|no   scrive una chiave del file dell'host (auto_update,
+//	                                                catalog_install, summary) in modo atomico e
+//	                                                idempotente; non riavvia il servizio (§1.11)
+//	monsterterminal-connector config get [CHIAVE]   legge il file dell'host (tutte le chiavi o una)
 //	monsterterminal-connector version
 //	monsterterminal-connector apply-update -state-dir DIR   (root, dall'unità updater: installa
 //	                                                ciò che il connettore ha preparato, dopo

@@ -211,6 +211,58 @@ func TestComandoCatalogPathAdd(t *testing.T) {
 	}
 }
 
+// [#26 asse B] ADR 0410 A9 punto 9 (§1.9): `catalog link <binario> <nome>` dal comando, come lo chiama
+// un passo run di una ricetta: crea ~/.local/bin/<nome>, la seconda volta lo dice, aggiorna un
+// collegamento diverso, rifiuta un file dell'utente, un nome con la barra e un bersaglio fuori dalla home.
+func TestComandoCatalogLink(t *testing.T) {
+	h := newHarness(t)
+	home := filepath.Join(h.dir, "home")
+	bin := filepath.Join(home, ".local/opencode/opencode")
+	_ = os.MkdirAll(filepath.Dir(bin), 0o755)
+	_ = os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755)
+	link := filepath.Join(home, ".local/bin/opencode")
+	if code := h.app().run(context.Background(), []string{"catalog", "link", ".local/opencode/opencode", "opencode"}); code != exitOK {
+		t.Fatalf("link: %d %s", code, h.stderr.String())
+	}
+	if got, _ := os.Readlink(link); got != bin {
+		t.Fatalf("collegamento → %q", got)
+	}
+	if !strings.Contains(h.stdout.String(), "Collegato "+link+" → "+bin) {
+		t.Fatalf("uscita: %q", h.stdout.String())
+	}
+	if code := h.app().run(context.Background(), []string{"catalog", "link", bin, "opencode"}); code != exitOK || !strings.Contains(h.stdout.String(), "Già collegato "+link) {
+		t.Fatalf("seconda volta: %d %q", code, h.stdout.String())
+	}
+	altro := filepath.Join(home, ".local/opencode/opencode-2")
+	_ = os.WriteFile(altro, []byte("#!/bin/sh\n"), 0o755)
+	if code := h.app().run(context.Background(), []string{"catalog", "link", ".local/opencode/opencode-2", "opencode"}); code != exitOK {
+		t.Fatalf("aggiornamento: %d %s", code, h.stderr.String())
+	}
+	if got, _ := os.Readlink(link); got != altro {
+		t.Fatalf("dopo l'aggiornamento → %q", got)
+	}
+	mio := filepath.Join(home, ".local/bin/codex")
+	_ = os.WriteFile(mio, []byte("mio"), 0o755)
+	for _, args := range [][]string{
+		{"catalog", "link", ".local/opencode/opencode", "codex"},
+		{"catalog", "link", ".local/opencode/opencode", "a/b"},
+		{"catalog", "link", "/bin/sh", "sh"},
+		{"catalog", "link", "../fuori", "x"},
+	} {
+		if code := h.app().run(context.Background(), args); code != exitError {
+			t.Errorf("%v: uscita %d", args, code)
+		}
+	}
+	if raw, _ := os.ReadFile(mio); string(raw) != "mio" {
+		t.Fatal("file dell'utente toccato")
+	}
+	for _, args := range [][]string{{"catalog", "link"}, {"catalog", "link", "a"}, {"catalog", "link", "a", "b", "c"}} {
+		if code := h.app().run(context.Background(), args); code != exitUsage {
+			t.Errorf("%v: uscita %d, attesa %d", args, code, exitUsage)
+		}
+	}
+}
+
 // L'ambiente dei passi: il PATH del servizio allungato con le cartelle di path-add e della home, una
 // sola voce PATH, HOME presente.
 func TestAmbienteDeiPassi(t *testing.T) {
