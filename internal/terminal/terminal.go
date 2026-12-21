@@ -37,8 +37,11 @@ type Out interface {
 	Control(typ, re string, body any) error
 	// Output accoda output del canale; si blocca quando la coda supera il tetto (contropressione §1.7).
 	Output(channel uint32, data []byte) error
-	// Discard butta l'output ancora in coda di un canale chiuso.
+	// Discard butta l'output ancora in coda di un canale chiuso (dal backend o per la caduta).
 	Discard(channel uint32)
+	// Flush spedisce subito, prima di tornare, l'output ancora in coda del canale: il client tmux è
+	// uscito da solo e le ultime righe devono arrivare prima di session.closed (ADR 0410 A9 punto 2).
+	Flush(channel uint32)
 }
 
 // Config configura il gestore.
@@ -421,7 +424,8 @@ func (m *Manager) pump(c *channel, out Out) {
 	if closing || cur == nil {
 		return
 	}
-	cur.Discard(c.id)
+	// Il client è uscito da solo: il residuo accorpato in coda parte ora, prima di session.closed.
+	cur.Flush(c.id)
 	m.send(protocol.TypeSessionClosed, "", protocol.SessionClosed{Channel: c.id, Reason: m.closedReason(c, werr)})
 }
 

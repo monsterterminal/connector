@@ -111,9 +111,11 @@ type Config struct {
 	Updates Updates
 	// Catalog esegue le ricette del catalogo (ADR 0410 A4); nil = catalog.install riceve TYPE_UNKNOWN.
 	Catalog Catalog
-	// Coda dell'output del terminale: soglie della contropressione e accorpamento (§1.7).
+	// Coda dell'output del terminale: soglie della contropressione e accorpamento (§1.7; ADR 0410 A9
+	// punto 2: un frame ogni OutputFlushDelay o appena un canale ha OutputEarlyFlush byte in attesa).
 	OutputHighWater, OutputLowWater int
 	OutputFlushDelay                time.Duration
+	OutputEarlyFlush                int
 }
 
 func (c *Config) defaults() {
@@ -161,6 +163,9 @@ func (c *Config) defaults() {
 	}
 	if c.OutputFlushDelay == 0 {
 		c.OutputFlushDelay = DefaultOutputFlushDelay
+	}
+	if c.OutputEarlyFlush == 0 {
+		c.OutputEarlyFlush = DefaultOutputEarlyFlush
 	}
 }
 
@@ -336,6 +341,7 @@ func session(ctx context.Context, cfg *Config) (welcomed bool, err error) {
 
 	if cfg.Terminal != nil {
 		q := newOutQueue(cfg.OutputHighWater, cfg.OutputLowWater, cfg.Now)
+		q.setEarly(cfg.OutputEarlyFlush)
 		go flushOutput(sctx, cfg, w, q)
 		cfg.Terminal.Attach(&termOut{ctx: sctx, cfg: cfg, w: w, q: q})
 		// Prima della chiusura della connessione (i defer girano in ordine inverso): i canali si

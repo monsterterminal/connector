@@ -5,6 +5,11 @@
 - **Schemi 0.15.0** (ADR 0410 A9, collaudo L4 del 21/12/2026): `space.summary` backend→connettore (consenso
   dello spazio da vivo, due direzioni), `reason: no-plan-tool` in `agent.summary`, `default: 120` in
   `host-config`; il connettore dichiara ancora 0.14.0 finché il lotto v0.12.1 non gestisce `space.summary`.
+- **Output del terminale accorpato: un frame ogni 20 ms o 4 KiB** (ADR 0410 A9 punto 2, collaudo L4 del
+  21/12/2026): il ritardo di accorpamento passa da 5 a 20 ms e un canale con almeno 4 KiB in attesa parte
+  subito, svegliando il mittente (prima partiva in anticipo solo a 64 KiB); taglio a 64 KiB e
+  contropressione invariati. Quando il client tmux esce da solo il residuo in coda si spedisce prima di
+  `session.closed` invece di buttarlo; alla chiusura chiesta dal backend e alla caduta si scarta come prima.
 
 ## v0.12.0 — non datata
 
