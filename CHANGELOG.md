@@ -5,6 +5,16 @@
 - **Schemi 0.15.0** (ADR 0410 A9, collaudo L4 del 21/12/2026): `space.summary` backend→connettore (consenso
   dello spazio da vivo, due direzioni), `reason: no-plan-tool` in `agent.summary`, `default: 120` in
   `host-config`; il connettore dichiara ancora 0.14.0 finché il lotto v0.12.1 non gestisce `space.summary`.
+- **`config set` e `config get`** (ADR 0410 A9 punto 4, spec §1.11 emendata): `monsterterminal-connector
+  config set summary yes|no` (e `auto_update`, `catalog_install`) valida col parser di `run`, rimpiazza la
+  riga della chiave conservando commenti e ordine (o la aggiunge in coda; il file assente nasce con le righe
+  di commento di install.sh) e riscrive il file in modo atomico (temporaneo nella stessa cartella con
+  permessi e proprietario del file, fsync, rename). Idempotente: con il valore già in vigore non scrive e lo
+  dice. Non riavvia nulla: stampa `sudo systemctl restart monsterterminal-connector`. Senza i diritti per
+  scrivere esce con «serve root: sudo monsterterminal-connector config set …» prima di toccare il file.
+  Ripara anche il file che un `tee -a` ha lasciato con la chiave ripetuta (rifiutato dal parser, host
+  fermo): le righe della chiave collassano in una. `user`, `server` e `installed_version` si leggono con
+  `config get` ma `config set` non le scrive (le scrive l'installatore e `run` non le usa per decidere).
 
 ## v0.12.0 — non datata
 

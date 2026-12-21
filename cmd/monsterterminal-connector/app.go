@@ -118,7 +118,7 @@ func (a app) run(ctx context.Context, args []string) int {
 	server := fs.String("server", defaultServer, "origine https del servizio")
 	tokenFile := fs.String("token-file", defaultTokenFile, "file del token dell'host")
 	stateDir := fs.String("state-dir", defaultStateDir, "cartella del giornale degli eventi")
-	configFile := fs.String("config", defaultConfig, "run: impostazioni decise dal cliente sull'host (§1.11); se manca valgono i default")
+	configFile := fs.String("config", defaultConfig, "run, config: impostazioni decise dal cliente sull'host (§1.11); se manca valgono i default")
 	replace := fs.Bool("replace", false, "register: sostituisce l'host registrato su questa macchina (serve il suo token attuale)")
 	check := fs.Bool("check", false, "register: verifica, senza consumare il token, se l'host registrato qui è dello spazio del token di installazione")
 	yes := fs.Bool("yes", false, "hooks install: risponde sì alla domanda di consenso senza terminale")
@@ -157,6 +157,11 @@ func (a app) run(ctx context.Context, args []string) int {
 			return a.cmdHook(ctx, fs.Arg(0), *stateDir, *agent)
 		}
 		return exitOK
+	}
+	if cmd == "config" {
+		// config set CHIAVE VALORE | config get [CHIAVE] (§1.11, ADR 0410 A9 punto 4): il numero degli
+		// argomenti dipende dall'azione, i codici d'uscita li decide cmdConfig.
+		return a.cmdConfig(fs.Args(), *configFile)
 	}
 	if fs.NArg() != positional {
 		fmt.Fprintf(a.stderr, "argomenti non validi: %q\n", fs.Args())
@@ -211,7 +216,7 @@ func (a app) run(ctx context.Context, args []string) int {
 }
 
 func (a app) usage() {
-	fmt.Fprintln(a.stderr, "uso: monsterterminal-connector register [-replace|-check]|run [-config FILE]|version|hooks install [-agent codex] [-yes]|hooks remove [-agent codex]|catalog path-add CARTELLA|catalog extract ARCHIVIO CARTELLA|catalog write-default FILE CONTENUTO|apply-update|rollback-check [-server URL] [-token-file PERCORSO] [-state-dir CARTELLA]")
+	fmt.Fprintln(a.stderr, "uso: monsterterminal-connector register [-replace|-check]|run [-config FILE]|version|hooks install [-agent codex] [-yes]|hooks remove [-agent codex]|catalog path-add CARTELLA|catalog extract ARCHIVIO CARTELLA|catalog write-default FILE CONTENUTO|config set CHIAVE VALORE|config get [CHIAVE]|apply-update|rollback-check [-server URL] [-token-file PERCORSO] [-state-dir CARTELLA]")
 }
 
 func (a app) client(timeout time.Duration) *http.Client {
