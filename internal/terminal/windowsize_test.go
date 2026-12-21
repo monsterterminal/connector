@@ -138,15 +138,17 @@ func TestOpzioneDellUtenteRispettata(t *testing.T) {
 		t.Fatalf("window-size %q: la scelta dell'utente (smallest) è stata cambiata", v)
 	}
 
-	if _, err := r.tmux("set-option", "-gw", "window-size", "manual"); err != nil {
+	// Un globale diverso dal default (qui smallest: con manual tmux 3.4 in CI esce «server exited
+	// unexpectedly» alla new-session, è un difetto di tmux, non del connettore).
+	if _, err := r.tmux("set-option", "-gw", "window-size", "smallest"); err != nil {
 		t.Fatal(err)
 	}
 	r.openPC(2, "altra", true, 100, 30)
 	if v := r.windowSizeOf("altra"); v != "" {
-		t.Fatalf("window-size della finestra %q: con il globale dell'utente (manual) non va impostata", v)
+		t.Fatalf("window-size della finestra %q: con il globale dell'utente (smallest) non va impostata", v)
 	}
-	if g, _ := r.tmux("show-options", "-gwv", "window-size"); g != "manual" {
-		t.Fatalf("window-size globale %q, atteso manual", g)
+	if g, _ := r.tmux("show-options", "-gwv", "window-size"); g != "smallest" {
+		t.Fatalf("window-size globale %q, atteso smallest", g)
 	}
 }
 
