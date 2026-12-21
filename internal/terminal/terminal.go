@@ -83,6 +83,8 @@ type Manager struct {
 
 	ignoreOnce sync.Once // tmux -V, chiesto una volta sola
 	ignoreOK   bool
+
+	sizedLog map[string]bool // sessioni di cui si è già scritta nel log la scelta di window-size
 }
 
 // New crea il gestore.
@@ -99,7 +101,7 @@ func New(cfg Config) *Manager {
 	if cfg.ReadBuffer <= 0 {
 		cfg.ReadBuffer = 32 << 10
 	}
-	return &Manager{cfg: cfg, channels: map[uint32]*channel{}, maxChannels: cfg.DefaultMaxChannels, unknownLog: map[uint32]time.Time{}}
+	return &Manager{cfg: cfg, channels: map[uint32]*channel{}, maxChannels: cfg.DefaultMaxChannels, unknownLog: map[uint32]time.Time{}, sizedLog: map[string]bool{}}
 }
 
 // SetMaxChannels applica maxChannels della configurazione dell'host (§1.11). I canali già aperti
@@ -351,6 +353,8 @@ func (m *Manager) handleOpen(env protocol.Envelope) {
 			return
 		}
 	}
+	// Prima dell'aggancio, così anche il primo client trova la finestra alla misura del più grande.
+	m.windowSizeLargest(o.Session)
 	cols, rows := o.Cols, o.Rows
 	fitRows := false
 	if o.FitToPane {
@@ -394,6 +398,70 @@ func (m *Manager) handleOpen(env protocol.Envelope) {
 	}
 	m.send(protocol.TypeSessionOpened, env.ID, opened)
 	go m.pump(c, out)
+}
+
+// windowSizeLargest imposta window-size largest sulle finestre della sessione (ADR 0410 A9 punto 3):
+// con la misura di default di tmux («latest») l'ultimo client che scrive dà la misura alla finestra, e
+// un canale piccolo aperto dal telefono o da una seconda scheda la restringe per tutti (il 21/12 la
+// finestra «lavoro» è rimasta a 6 righe per 83 minuti). Con «largest» la finestra resta alla misura del
+// client più grande; i client in ignore-size (il telefono con fitRows) non contano, e tmux mostra loro
+// la porzione della finestra che segue il cursore, cioè il fondo dove sta la riga d'inserimento
+// dell'agente (condizione del BOSS).
+//
+// Solo con set-option -w per finestra, mai -g: le altre sessioni dell'utente non cambiano. Si rispetta
+// la scelta dell'utente: una finestra con window-size già impostata non si tocca, e nemmeno le sessioni
+// se l'utente ha cambiato il valore globale nel suo tmux.conf (diverso dal default «latest»). Si chiede
+// a ogni apertura di canale, così valgono anche le finestre nate dopo; nel log una volta per sessione.
+// Un tmux senza l'opzione (< 2.9) o che non risponde lascia tutto com'è.
+func (m *Manager) windowSizeLargest(name string) {
+	raw, _, err := m.run(0, "show-options", "-gwv", "window-size")
+	if err != nil {
+		m.cfg.Logger.Debug("window-size non letta: finestre lasciate come sono", "sessione", name, "errore", err.Error())
+		return
+	}
+	if g := strings.TrimSpace(string(raw)); g != "" && g != "latest" {
+		m.noteWindowSize(name, "window-size scelta dall'utente nel tmux.conf: finestre lasciate come sono", "valore", g)
+		return
+	}
+	raw, _, err = m.run(64<<10, "list-windows", "-t", target(name), "-F", "#{window_id}")
+	if err != nil {
+		return
+	}
+	set, already, kept := 0, 0, 0
+	for _, id := range strings.Fields(string(raw)) {
+		v, _, err := m.run(0, "show-options", "-wqv", "-t", id, "window-size")
+		if err != nil {
+			continue
+		}
+		switch strings.TrimSpace(string(v)) {
+		case "":
+			if _, _, err := m.run(0, "set-option", "-w", "-t", id, "window-size", "largest"); err == nil {
+				set++
+			}
+		case "largest":
+			already++ // da un'apertura precedente, o dell'utente: è già quel che serve
+		default:
+			kept++ // un'altra misura scelta dall'utente su questa finestra
+		}
+	}
+	switch {
+	case set+already > 0:
+		m.noteWindowSize(name, "finestre alla misura del client più grande (window-size largest)",
+			"impostate", set, "giaLargest", already, "sceltaUtente", kept)
+	case kept > 0:
+		m.noteWindowSize(name, "window-size scelta dall'utente sulle finestre: lasciate come sono", "finestre", kept)
+	}
+}
+
+// noteWindowSize scrive nel log la scelta di window-size una volta per sessione.
+func (m *Manager) noteWindowSize(name, msg string, args ...any) {
+	m.mu.Lock()
+	seen := m.sizedLog[name]
+	m.sizedLog[name] = true
+	m.mu.Unlock()
+	if !seen {
+		m.cfg.Logger.Info(msg, append([]any{"sessione", name}, args...)...)
+	}
 }
 
 // pump porta l'output del pty al backend finché il client tmux non esce.
