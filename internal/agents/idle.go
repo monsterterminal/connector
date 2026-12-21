@@ -13,7 +13,17 @@ import (
 
 // Livello generico (ADR 0410 D3, spec §1.21): una sessione senza adattatore da AdapterQuiet passa in
 // attende-input («sconosciuto») quando l'output resta fermo oltre la soglia, e torna a lavora quando
-// riprende. L'attività si legge da tmux (session_activity), mai l'output.
+// riprende. L'attività si legge da tmux, mai l'output.
+//
+// Dagli emendamenti di ADR 0410 A9 punto 10 (collaudo L4 del 21/12/2026):
+//   - il ridisegno chiesto dal connettore (aggancio, session.refresh, session.resize: NoteRedraw) non
+//     conta come attività: un campione che cade entro RedrawGrace da un ridisegno non vale, si tiene
+//     l'ultimo accettato;
+//   - una sessione che un adattatore ha seguito non passa al livello generico allo scadere di
+//     AdapterQuiet: resta col nome dell'ultimo adattatore, «inattivo» (la vista dice «silenzioso da…»),
+//     e torna a «lavora» con lo stesso nome quando l'output riprende, sempre con source idle-timer.
+//     Fa eccezione la sessione chiusa dall'adattatore stesso (SessionEnd → inattivo): l'agente è uscito
+//     e la sessione torna al livello generico come prima.
 type IdleConfig struct {
 	Tmux         string        // eseguibile di tmux; vuoto = "tmux"
 	Socket       string        // socket del server tmux (-S); vuoto = quello di default
@@ -56,6 +66,54 @@ func (th *Thresholds) For(session string) time.Duration {
 	return th.def
 }
 
+// RedrawGrace è la finestra dopo un ridisegno chiesto dal connettore in cui l'attività di tmux non conta.
+const RedrawGrace = 2 * time.Second
+
+// NoteRedraw annota che il connettore sta per far ridisegnare la sessione (aggancio di un canale,
+// session.refresh, session.resize): l'attività che tmux segna in quell'istante non è dell'agente.
+// Va chiamata PRIMA del comando, così il ridisegno cade nella finestra [secondo dell'annotazione,
+// annotazione + RedrawGrace].
+func (t *Tracker) NoteRedraw(session string) {
+	if !protocol.IsSessionName(session) {
+		return
+	}
+	t.mu.Lock()
+	t.redraws[session] = t.now()
+	t.mu.Unlock()
+}
+
+// acceptActivity filtra un campione di attività: un campione più recente dell'ultimo accettato che cade
+// nella finestra di un ridisegno del connettore non vale, e resta l'ultimo accettato; ogni altro
+// campione vale così com'è. Una sessione senza campioni accettati prende il primo (è appena nata o
+// appena vista: è il comportamento di prima).
+func (t *Tracker) acceptActivity(session string, at time.Time) time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	prev, hasPrev := t.activity[session]
+	if r, ok := t.redraws[session]; ok && hasPrev && at.After(prev) &&
+		!at.Before(r.Truncate(time.Second)) && !at.After(r.Add(RedrawGrace)) {
+		return prev
+	}
+	t.activity[session] = at
+	return at
+}
+
+func (t *Tracker) isQuiet(session string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.quiet[session]
+}
+
+func (t *Tracker) setQuiet(session string, on bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if on {
+		t.quiet[session] = true
+	} else {
+		delete(t.quiet, session)
+	}
+}
+
 // SessionActivity è una sessione tmux con l'istante dell'ultima attività.
 type SessionActivity struct {
 	Name     string
@@ -64,10 +122,20 @@ type SessionActivity struct {
 
 // ListActivity legge le sessioni dal server tmux. Senza server l'elenco è vuoto.
 func ListActivity(ctx context.Context, tmux, socket string) []SessionActivity {
+	return listWindowActivity(ctx, tmux, socket)
+}
+
+// listWindowActivity è la gamba (a) di ADR 0410 A9 punto 10 (D-A.5 del piano del lotto A): l'attività
+// di una sessione è il massimo di window_activity delle sue finestre, non session_activity. L'attesa:
+// tmux muove session_activity anche quando un client si aggancia o chiede un ridisegno (refresh-client),
+// cioè per i gesti del connettore, mentre window_activity si muove solo con l'output dei pannelli. La
+// misura con tmux vero sta in internal/terminal/activity_misura_test.go: se smentisse l'attesa, questa
+// funzione si ritira col revert del suo commit e resta la sola gamba (b) (Tracker.NoteRedraw).
+func listWindowActivity(ctx context.Context, tmux, socket string) []SessionActivity {
 	if tmux == "" {
 		tmux = "tmux"
 	}
-	args := []string{"list-sessions", "-F", "#{session_name}\t#{session_activity}"}
+	args := []string{"list-windows", "-a", "-F", "#{session_name}\t#{window_activity}"}
 	if socket != "" {
 		args = append([]string{"-S", socket}, args...)
 	}
@@ -76,6 +144,7 @@ func ListActivity(ctx context.Context, tmux, socket string) []SessionActivity {
 		return nil
 	}
 	res := []SessionActivity{} // non nil: «letto, nessuna sessione» è diverso da «tmux non risponde»
+	index := map[string]int{}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		name, at, ok := strings.Cut(line, "\t")
 		if !ok || !protocol.IsSessionName(name) {
@@ -85,7 +154,15 @@ func ListActivity(ctx context.Context, tmux, socket string) []SessionActivity {
 		if err != nil {
 			continue
 		}
-		res = append(res, SessionActivity{Name: name, Activity: time.Unix(sec, 0)})
+		when := time.Unix(sec, 0)
+		if i, seen := index[name]; seen {
+			if when.After(res[i].Activity) {
+				res[i].Activity = when
+			}
+			continue
+		}
+		index[name] = len(res)
+		res = append(res, SessionActivity{Name: name, Activity: when})
 	}
 	return res
 }
@@ -109,6 +186,9 @@ func (t *Tracker) CheckIdle(sessions []SessionActivity, th *Thresholds, adapterQ
 				delete(t.last, name)
 				delete(t.adapterSeen, name)
 				delete(t.modes, name)
+				delete(t.redraws, name)
+				delete(t.activity, name)
+				delete(t.quiet, name)
 			}
 		}
 		t.mu.Unlock()
@@ -119,11 +199,29 @@ func (t *Tracker) CheckIdle(sessions []SessionActivity, th *Thresholds, adapterQ
 		}
 	}
 	for _, s := range sessions {
+		activity := t.acceptActivity(s.Name, s.Activity)
 		if t.adapterActiveSince(s.Name, now.Add(-adapterQuiet)) {
 			continue // la sessione la segue un adattatore
 		}
-		idle := now.Sub(s.Activity) >= th.For(s.Name)
+		idle := now.Sub(activity) >= th.For(s.Name)
 		last, ok := t.lastState(s.Name)
+		quiet := t.isQuiet(s.Name)
+		if ok && last.agent != protocol.AgentGeneric && (quiet || last.state != protocol.StateIdle) {
+			// L'adattatore tace da AdapterQuiet: resta il suo nome (A9 punto 10), nessun campo nuovo.
+			switch {
+			case idle && !quiet:
+				if _, err := t.Apply(s.Name, last.agent, protocol.StateIdle, protocol.SourceIdle, ""); err != nil {
+					return err
+				}
+				t.setQuiet(s.Name, true)
+			case !idle && quiet:
+				if _, err := t.Apply(s.Name, last.agent, protocol.StateWorking, protocol.SourceIdle, ""); err != nil {
+					return err
+				}
+				t.setQuiet(s.Name, false)
+			}
+			continue
+		}
 		genericWaiting := ok && last.agent == protocol.AgentGeneric && last.state == protocol.StateWaiting
 		switch {
 		case idle && !genericWaiting:

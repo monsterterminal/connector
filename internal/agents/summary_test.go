@@ -305,6 +305,28 @@ func TestResocontoLogSenzaTesto(t *testing.T) {
 	}
 }
 
+// ADR 0410 A9 punto 10: il primo consenso del processo si logga anche spento, col motivo (prima il file
+// dell'host, poi lo spazio); un welcome successivo uguale non ripete il log. Con il consenso acceso i log
+// restano quelli di prima.
+func TestResocontoLogDelWelcomeSenzaConsenso(t *testing.T) {
+	for _, c := range []struct {
+		host, space bool
+		want, not   string
+	}{
+		{false, false, "Resoconto spento al collegamento: summary=no nel file dell'host", "Resoconto acceso"},
+		{true, false, "Resoconto spento al collegamento: lo spazio di lavoro non ha acceso l'interruttore Resoconto", "Resoconto acceso"},
+		{true, true, "Resoconto acceso", "spento al collegamento"},
+		{false, true, "ma summary=no nel file dell'host", "spento al collegamento"},
+	} {
+		b := newSummaries(t, c.host, c.space) // il primo SetSpaceConsent è il welcome
+		b.s.SetSpaceConsent(c.space)          // un secondo welcome uguale
+		out := b.log.String()
+		if strings.Count(out, c.want) != 1 || strings.Contains(out, c.not) {
+			t.Errorf("host=%v spazio=%v: atteso una volta %q e mai %q nel log:\n%s", c.host, c.space, c.want, c.not, out)
+		}
+	}
+}
+
 // Codex: il piano si legge dal rollout al momento dell'emissione (Stop/PostToolUse), source rollout;
 // fuori dalla cartella delle sessioni niente evento; un piano uguale al precedente viaggia comunque
 // (è il backend a sovrascrivere la riga).
@@ -328,6 +350,75 @@ func TestResocontoCodexDalRollout(t *testing.T) {
 	b2.s.Handle(m, HookSummary{TranscriptPath: root + "/2026/12/08/r.jsonl"})
 	if n := len(b2.j.summaries()); n != 0 {
 		t.Fatalf("%d", n)
+	}
+}
+
+// Rollout di Codex senza update_plan (ADR 0410 A9 punto 7, schemi 0.15.0; Codex 0.172.0 in sessione
+// singola): PostToolUse non dice nulla; Stop dice plan vuoto con reason no-plan-tool, una volta sola; un
+// piano vero riporta il piano e riarma il «no-plan-tool»; Forget azzera. Ogni evento rispetta lo schema.
+func TestResocontoCodexSenzaPianoDiceNoPlanTool(t *testing.T) {
+	const senzaPiano = `{"timestamp":"2026-12-21T10:00:00.000Z","type":"session_meta","payload":{"id":"019b","cwd":"/home/u/prj","originator":"codex_cli_rs","cli_version":"0.172.0"}}
+{"timestamp":"2026-12-21T10:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch","call_id":"call_1"}}
+`
+	sessions := t.TempDir() + "/sessions"
+	vuoto := scriviRollout(t, sessions, "vuoto.jsonl", senzaPiano)
+	pieno := scriviRollout(t, sessions, "pieno.jsonl", rolloutFixture)
+	b := newSummaries(t, true, true)
+	b.s.cfg.CodexRoot = sessions
+	codex := func(event, path string) {
+		t.Helper()
+		b.ck.t = b.ck.t.Add(3 * time.Second) // fuori dalla finestra di coalescenza: si emette subito
+		b.s.Handle(HookMessage{Event: event, Session: "codice", Agent: protocol.AgentCodex}, HookSummary{TranscriptPath: path})
+	}
+	noPlan := func(s protocol.AgentSummary) bool {
+		return s.Kind == protocol.SummaryPlan && s.Reason == protocol.SummaryReasonNoPlanTool && s.Items != nil &&
+			len(s.Items) == 0 && s.Source == protocol.SummarySourceRollout && s.Agent == protocol.AgentCodex
+	}
+
+	codex("PostToolUse", vuoto)
+	if n := len(b.j.summaries()); n != 0 {
+		t.Fatalf("PostToolUse senza piano: %d eventi, atteso nessuno", n)
+	}
+	codex("Stop", vuoto)
+	got := b.j.summaries()
+	if len(got) != 1 || !noPlan(got[0]) {
+		t.Fatalf("Stop senza piano: %+v", got)
+	}
+	if err := got[0].Validate(); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(got[0])
+	if !strings.Contains(string(raw), `"reason":"no-plan-tool"`) || !strings.Contains(string(raw), `"items":[]`) {
+		t.Fatalf("serializzato %s", raw)
+	}
+	if !strings.Contains(b.log.String(), "motivo=no-plan-tool") {
+		t.Fatalf("log senza motivo:\n%s", b.log.String())
+	}
+	codex("Stop", vuoto)
+	if n := len(b.j.summaries()); n != 1 {
+		t.Fatalf("secondo Stop senza piano: %d eventi, il no-plan-tool va detto una volta", n)
+	}
+	codex("PostToolUse", pieno)
+	got = b.j.summaries()
+	if len(got) != 2 || got[1].Reason != "" || len(got[1].Items) != 4 {
+		t.Fatalf("piano vero: %+v", got)
+	}
+	codex("Stop", vuoto)
+	got = b.j.summaries()
+	if len(got) != 3 || !noPlan(got[2]) {
+		t.Fatalf("Stop senza piano dopo un piano vero: %+v", got)
+	}
+	// Forget azzera: la sessione rinata lo dice di nuovo al primo Stop.
+	b.s.Forget("codice")
+	codex("Stop", vuoto)
+	got = b.j.summaries()
+	if len(got) != 4 || !noPlan(got[3]) {
+		t.Fatalf("dopo Forget: %+v", got)
+	}
+	for i, s := range got {
+		if err := s.Validate(); err != nil {
+			t.Fatalf("evento %d fuori schema: %v", i, err)
+		}
 	}
 }
 
@@ -370,6 +461,8 @@ func TestModalitaPermessiStickyEGenerico(t *testing.T) {
 			t.Errorf("stato %d: %q, attesa %q", i, st[i].PermissionMode, w)
 		}
 	}
+	// Dopo il silenzio dell'adattatore il timer tiene il suo nome (ADR 0410 A9 punto 10) e con esso la
+	// modalità, che è della sessione di Claude Code.
 	ck.t = ck.t.Add(time.Hour)
 	th := NewThresholds()
 	if err := tr.CheckIdle([]SessionActivity{{Name: "lavoro", Activity: ck.t.Add(-10 * time.Minute)}}, th, 30*time.Minute); err != nil {
@@ -377,6 +470,18 @@ func TestModalitaPermessiStickyEGenerico(t *testing.T) {
 	}
 	j.mu.Lock()
 	last := j.states[len(j.states)-1]
+	j.mu.Unlock()
+	if last.Agent != protocol.AgentClaude || last.State != protocol.StateIdle || last.Source != protocol.SourceIdle || last.PermissionMode != protocol.ModePlan {
+		t.Fatalf("silenzio dell'adattatore: %+v", last)
+	}
+	// Claude Code esce (SessionEnd): dopo il silenzio la sessione è del livello generico, senza modalità.
+	_ = tr.HandleHook(HookMessage{Event: "SessionEnd", Session: "lavoro"})
+	ck.t = ck.t.Add(time.Hour)
+	if err := tr.CheckIdle([]SessionActivity{{Name: "lavoro", Activity: ck.t.Add(-10 * time.Minute)}}, th, 30*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	j.mu.Lock()
+	last = j.states[len(j.states)-1]
 	j.mu.Unlock()
 	if last.Agent != protocol.AgentGeneric || last.PermissionMode != "" {
 		t.Fatalf("il livello generico non manda permissionMode: %+v", last)

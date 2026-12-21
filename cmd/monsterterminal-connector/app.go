@@ -365,7 +365,7 @@ func (a app) cmdRun(ctx context.Context, log *slog.Logger, server, tokenFile, st
 	}
 	// Stati degli agenti (spec §1.21): socket degli hook di Claude Code, timer di inattività e
 	// richieste di permesso (§2.12).
-	thresholds, requests, oc, summaries := a.startAgents(ctx, log, j, stateDir, hc.Summary)
+	tracker, thresholds, requests, oc, summaries := a.startAgents(ctx, log, j, stateDir, hc.Summary)
 	// DragMeHere (ADR 0409 A1.5): i file arrivano solo in ~/dragmehere dell'utente di servizio. Senza home
 	// leggibile il ricevitore non c'è e il backend riceve TYPE_UNKNOWN.
 	var recv transport.Files
@@ -406,7 +406,7 @@ func (a app) cmdRun(ctx context.Context, log *slog.Logger, server, tokenFile, st
 		HTTPClient: a.client(0), // il WebSocket resta aperto: niente timeout complessivo
 		Logger:     log,
 		Events:     j,
-		Terminal:   terminal.New(terminal.Config{Socket: a.tmuxSocket, Logger: log}),
+		Terminal:   terminal.New(terminal.Config{Socket: a.tmuxSocket, Logger: log, OnRedraw: tracker.NoteRedraw}),
 		Requests:   requests,
 		Files:      recv,
 		Updates:    upd,
@@ -436,6 +436,10 @@ func (a app) cmdRun(ctx context.Context, log *slog.Logger, server, tokenFile, st
 		upd.SetBackendAutoUpdate(c.AutoUpdate)
 		requests.SetCodexWait(c.CodexHookWait())
 	}
+	// Il consenso dello spazio cambiato da vivo (schemi 0.15.0, ADR 0410 A9 punto 5): vale quanto
+	// welcome.summary fino al prossimo welcome. Spento cancella il testo in memoria; acceso riprende solo
+	// con summary=yes nel file dell'host.
+	cfg.OnSpaceSummary = func(on bool) { summaries.SetSpaceConsent(on) }
 	if a.configure != nil {
 		a.configure(&cfg)
 	}

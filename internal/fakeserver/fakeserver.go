@@ -916,6 +916,35 @@ func (s *Server) SetSummary(on bool) {
 	s.mu.Unlock()
 }
 
+// PushSpaceSummary cambia il consenso dello spazio da vivo (schemi 0.15.0, ADR 0410 A9 punto 5): lo tiene
+// per i welcome futuri, come SetSummary, e manda subito space.summary {enabled} a ogni host collegato,
+// senza attendere risposta. Restituisce a quanti host l'ha mandato. Il backend vero lo manda solo a chi
+// dichiara schemi ≥ 0.15.0; il banco lo manda a tutti, così si prova anche il TYPE_UNKNOWN dei vecchi.
+func (s *Server) PushSpaceSummary(on bool) int {
+	s.mu.Lock()
+	s.summary = on
+	var conns []*websocket.Conn
+	for _, h := range s.hosts {
+		if h.conn != nil {
+			conns = append(conns, h.conn)
+		}
+	}
+	s.mu.Unlock()
+	sent := 0
+	for _, c := range conns {
+		frame, _, err := protocol.Encode(protocol.TypeSpaceSummary, "", protocol.SpaceSummary{Enabled: on}, time.Now())
+		if err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if c.Write(ctx, websocket.MessageText, frame) == nil {
+			sent++
+		}
+		cancel()
+	}
+	return sent
+}
+
 // SummaryMeta è ciò che il banco tiene di un agent.summary: MAI items né text (il banco non è il DB
 // del backend e il testo del cliente non deve finire nello status-file).
 type SummaryMeta struct {

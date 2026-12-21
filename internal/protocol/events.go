@@ -161,8 +161,8 @@ const (
 
 // SummaryReasonNoPlanTool è il solo valore di reason (schemi 0.15.0, ADR 0410 A9): ammesso solo con kind
 // plan e items vuoto, dice che l'agente non espone il piano (Codex senza lo strumento update_plan, collaudo
-// L4 del 21/12/2026), così la vista lo dice invece di tacere. Non esiste negli schemi 0.14.0: finché
-// SchemaVersion resta 0.14.0 il connettore non lo emette (lo farà il lotto v0.12.1).
+// L4 del 21/12/2026), così la vista lo dice invece di tacere. Non esiste negli schemi 0.14.0: il connettore
+// lo emette dalla v0.12.1, che dichiara gli schemi 0.15.0 (Summaries.emit, solo allo Stop di Codex).
 const SummaryReasonNoPlanTool = "no-plan-tool"
 
 // Enum dello schema events/agent.summary.json, nello stesso ordine.

@@ -166,3 +166,35 @@ func TestCertificatoAutofirmatoSenzaFile(t *testing.T) {
 		t.Fatal("file assenti devono dare errore")
 	}
 }
+
+// Il comando space-summary (schemi 0.15.0, ADR 0410 A9 punto 5): senza value è un errore; con value
+// cambia il consenso dello spazio e conta come comando eseguito (nessun host collegato: zero invii).
+func TestComandoSpaceSummary(t *testing.T) {
+	s := fakeserver.New()
+	defer s.Close()
+	path := filepath.Join(t.TempDir(), "status.json")
+	w := &statusWriter{path: path, s: s}
+	s.Notify = w.onEvent
+	if err := w.runCommand([]byte(`{"action":"space-summary"}`)); err == nil {
+		t.Fatal("space-summary senza value accettato")
+	}
+	for _, v := range []string{"true", "false"} {
+		if err := w.runCommand([]byte(`{"action":"space-summary","value":` + v + `}`)); err != nil {
+			t.Fatalf("space-summary %s: %v", v, err)
+		}
+	}
+	if n := s.PushSpaceSummary(true); n != 0 {
+		t.Fatalf("space.summary mandato a %d host, nessuno collegato", n)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st status
+	if err := json.Unmarshal(body, &st); err != nil {
+		t.Fatalf("status-file non è JSON: %v\n%s", err, body)
+	}
+	if st.CommandsRun != 2 {
+		t.Fatalf("commandsRun %d, attesi 2", st.CommandsRun)
+	}
+}

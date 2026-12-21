@@ -125,7 +125,7 @@ func run(args []string) int {
 	otherTokens := fs.Int("other-tokens", 0, "token di installazione di un ALTRO spazio di lavoro (ADR 0409 A2)")
 	otherTokenFile := fs.String("other-token-file", "", "file 0600 dei token dell'altro spazio (obbligatorio con -other-tokens)")
 	commandDir := fs.String("command-dir", "", "cartella dei file di comando del banco (aggiornamento automatico)")
-	summary := fs.Bool("summary", false, "welcome.summary: lo spazio di lavoro ha acceso il Resoconto (schemi 0.14.0, ADR 0410 A7); il connettore emette agent.summary solo con questo E summary=yes nel suo file")
+	summary := fs.Bool("summary", false, "welcome.summary: lo spazio di lavoro ha acceso il Resoconto (schemi 0.14.0, ADR 0410 A7); il connettore emette agent.summary solo con questo E summary=yes nel suo file. Da vivo: comando space-summary (schemi 0.15.0, ADR 0410 A9)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -334,6 +334,13 @@ func (w *statusWriter) runCommand(raw []byte) error {
 		}
 	case "auto-update":
 		w.s.SetAutoUpdate(c.Value)
+	case "space-summary":
+		// Il consenso dello spazio cambiato da vivo (schemi 0.15.0, ADR 0410 A9 punto 5).
+		if c.Value == nil {
+			return errors.New("space-summary senza value")
+		}
+		n := w.s.PushSpaceSummary(*c.Value)
+		fmt.Fprintf(os.Stderr, "mt-fakeserver: space.summary %v a %d host\n", *c.Value, n)
 	case "session.open":
 		if c.Session == "" {
 			return errors.New("session.open senza session")

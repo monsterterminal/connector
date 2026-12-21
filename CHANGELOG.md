@@ -4,6 +4,41 @@
 
 - **Schemi 0.15.0** (ADR 0410 A9, collaudo L4 del 21/12/2026): `space.summary` backend→connettore (consenso
   dello spazio da vivo, due direzioni), `reason: no-plan-tool` in `agent.summary`, `default: 120` in
+  `host-config`. Dalla v0.12.1 il connettore **dichiara 0.15.0** (`SchemaVersion`, header
+  `X-MonsterTerminal-Schema` su register e upgrade).
+- **Vincolo di rilascio**: il backend con `CONNECTOR_SCHEMA_VERSION 0.15.0` deve essere in produzione
+  PRIMA del tag v0.12.1, perché un connettore che dichiara 0.15.0 sia accettato. Il tag è del BOSS;
+  l'import nel registro delle release segue il tag.
+- **Resoconto acceso e spento da vivo** (ADR 0410 A9 punto 5, §2.17; collaudo L4 del 21/12: il cliente
+  accendeva l'interruttore e non succedeva niente fino a un riavvio del connettore). Il connettore
+  gestisce `space.summary {enabled}`, senza risposta come `config.update`: vale quanto `welcome.summary`
+  fino al prossimo welcome. Con `false` cancella il testo in memoria e smette di emettere (log «Resoconto
+  spento dallo spazio di lavoro»); con `true` riprende se ha `summary=yes` nel file dell'host (log
+  «Resoconto acceso»). Un corpo fuori schema riceve `MESSAGE_INVALID` e il consenso resta com'era. Il
+  banco finto ha `PushSpaceSummary` e il comando `space-summary` di `mt-fakeserver`.
+- **Codex senza piano lo dice** (ADR 0410 A9 punto 7, §1.8, §2.17): quando il rollout non contiene
+  `update_plan` (Codex 0.172.0 non offre lo strumento in sessione singola) il connettore emette
+  `agent.summary` con `kind: plan`, `items` vuoto e `reason: no-plan-tool` invece di tacere. Solo allo
+  `Stop`, non a ogni `PostToolUse`, e una volta per sessione finché non compare un piano vero (che lo
+  riarma); la sessione dimenticata o il consenso spento azzerano. Il log «resoconto inviato» porta
+  `motivo=no-plan-tool`.
+- **Timer di inattività: il ridisegno del connettore non è attività, e dopo il silenzio resta il nome
+  dell'adattatore** (ADR 0410 A9 punto 10, §1.21). Il terminale annota ogni ridisegno che chiede
+  (aggancio di un canale, `session.refresh`, `session.resize`) PRIMA del comando; un campione di attività
+  di tmux che cade entro 2 secondi da un ridisegno non vale e resta l'ultimo accettato, così aprire la
+  sessione dal telefono non la fa più passare a «lavora». Allo scadere dei 30 minuti di silenzio di un
+  adattatore la sessione non passa più al livello generico: resta col nome dell'ultimo adattatore,
+  `inattivo` con `source: idle-timer` (la vista dice «silenzioso da…»), e torna a `lavora` con lo stesso
+  nome quando l'output riprende; nessun campo nuovo in `agent.state`. Fa eccezione la sessione chiusa
+  dall'adattatore (`SessionEnd`): l'agente è uscito e la sessione torna al livello generico come prima.
+- **Timer di inattività su `window_activity`** (ADR 0410 A9 punto 10, gamba (a)): l'attività di una
+  sessione è il massimo di `#{window_activity}` delle sue finestre (`list-windows -a`) invece di
+  `#{session_activity}`, che tmux muove anche quando un client si aggancia o chiede un ridisegno. La
+  premessa è provata con tmux vero (`internal/terminal/activity_misura_test.go`); se la misura la
+  smentisse, questa voce si ritira e resta la grazia sui ridisegni annotati.
+- **Log del primo welcome anche senza Resoconto** (ADR 0410 A9 punto 10): «Resoconto spento al
+  collegamento: summary=no nel file dell'host» oppure «…: lo spazio di lavoro non ha acceso
+  l'interruttore Resoconto», una volta per processo.
   `host-config`; il connettore dichiara ancora 0.14.0 finché il lotto v0.12.1 non gestisce `space.summary`.
 - **Output del terminale accorpato: un frame ogni 20 ms o 4 KiB** (ADR 0410 A9 punto 2, collaudo L4 del
   21/12/2026): il ritardo di accorpamento passa da 5 a 20 ms e un canale con almeno 4 KiB in attesa parte

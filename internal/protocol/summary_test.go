@@ -97,6 +97,22 @@ func TestFitSummaryTettoDeiQuattroKiB(t *testing.T) {
 	}
 }
 
+// reason no-plan-tool (schemi 0.15.0, ADR 0410 A9 punto 7): FitSummary lo conserva, con items vuoto (anche
+// partito nil) e source rollout; il risultato è valido e serializza reason.
+func TestFitSummaryConservaReason(t *testing.T) {
+	s := FitSummary(AgentSummary{Session: "codice", Agent: AgentCodex, Kind: SummaryPlan, Source: SummarySourceRollout, Reason: SummaryReasonNoPlanTool})
+	if s.Reason != SummaryReasonNoPlanTool || s.Items == nil || len(s.Items) != 0 || s.Truncated {
+		t.Fatalf("FitSummary %+v", s)
+	}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(s)
+	if !strings.Contains(string(raw), `"reason":"no-plan-tool"`) {
+		t.Fatalf("serializzato %s", raw)
+	}
+}
+
 func TestValidateAgentSummary(t *testing.T) {
 	ok := AgentSummary{Session: "lavoro", Agent: AgentClaude, Kind: SummaryTasks, Items: []SummaryItem{{Title: "t", Status: ItemPending}}, Source: SummarySourceHook}
 	if err := ok.Validate(); err != nil {

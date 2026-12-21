@@ -486,8 +486,9 @@ func (a app) agentsWithAdapter(home string, oc *opencode.Adapter) []protocol.Age
 }
 
 // startAgents avvia, per run, il socket degli hook, il timer di inattività, il gestore delle
-// richieste di permesso (§2.12) e l'adattatore local-api di OpenCode (ADR 0410 A5, §1.24).
-func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journal, stateDir string, summaryHost bool) (*agents.Thresholds, *agents.Requests, *opencode.Adapter, *agents.Summaries) {
+// richieste di permesso (§2.12) e l'adattatore local-api di OpenCode (ADR 0410 A5, §1.24). Restituisce
+// anche il tracker, a cui il terminale annota i ridisegni che chiede (ADR 0410 A9 punto 10).
+func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journal, stateDir string, summaryHost bool) (*agents.Tracker, *agents.Thresholds, *agents.Requests, *opencode.Adapter, *agents.Summaries) {
 	tr := agents.NewTracker(j, a.now, log)
 	th := agents.NewThresholds()
 	home0, _ := a.home()
@@ -511,7 +512,7 @@ func (a app) startAgents(ctx context.Context, log *slog.Logger, j *journal.Journ
 		Requests: rq, Tracker: tr, Logger: log, Now: a.now,
 	})
 	go oc.Run(ctx)
-	return th, rq, oc, sm
+	return tr, th, rq, oc, sm
 }
 
 // capabilities dichiarate in hello (§1.6): `hooks` se almeno un adattatore sa consegnare le richieste

@@ -108,6 +108,8 @@ func TestCorrispondenzaConGliSchemi(t *testing.T) {
 		{"objects/host-config.json", HostConfig{AutoUpdate: new(bool), CodexHookWaitSeconds: new(int)}},
 		{"messages/connector-to-backend/event.json", Event{Seq: 1, Kind: "x", At: "x", Data: json.RawMessage(`{}`)}},
 		{"messages/backend-to-connector/events.ack.json", EventsAck{}},
+		// Schemi 0.15.0 (ADR 0410 A9 punto 5): il consenso dello spazio da vivo.
+		{"messages/backend-to-connector/space.summary.json", SpaceSummary{}},
 		{"events/connector.restarted.json", ConnectorRestarted{}},
 		{"events/journal.truncated.json", JournalTruncated{}},
 		{"events/agent.state.json", AgentState{WaitingFor: "x", RequestID: "x", PermissionMode: "x"}},
@@ -255,7 +257,7 @@ func TestCorrispondenzaConGliSchemi(t *testing.T) {
 	if defs["signature"].(map[string]any)["pattern"].(string) != signatureRE.String() {
 		t.Errorf("forma della firma: schema %v, Go %s", defs["signature"], signatureRE)
 	}
-	if Version != 1 || SchemaVersion != "0.14.0" {
+	if Version != 1 || SchemaVersion != "0.15.0" {
 		t.Errorf("versioni inattese: protocollo %d, schemi %s", Version, SchemaVersion)
 	}
 }

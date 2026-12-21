@@ -76,6 +76,11 @@ type sessionSummary struct {
 	timers    map[string]*time.Timer // timer armato alla fine della finestra, per kind
 	lastEmit  map[string]time.Time
 	offLogged bool
+	// planEvent è l'evento di Codex dell'ultima offerta del piano (Stop o PostToolUse); noPlanSent dice
+	// che il «no-plan-tool» è già partito e non va ripetuto finché non compare un piano vero (ADR 0410
+	// A9 punto 7).
+	planEvent  string
+	noPlanSent bool
 }
 
 func newSessionSummary() *sessionSummary {
@@ -89,6 +94,7 @@ type Summaries struct {
 
 	mu       sync.Mutex
 	space    bool
+	welcomed bool // il primo consenso del processo è arrivato (e loggato anche se spento)
 	sessions map[string]*sessionSummary
 }
 
@@ -112,11 +118,13 @@ func NewSummaries(cfg SummariesConfig) *Summaries {
 // HostConsent è il primo cancello (summary=yes), fisso per la corsa.
 func (s *Summaries) HostConsent() bool { return s.cfg.Host }
 
-// SetSpaceConsent registra welcome.summary (il secondo cancello). Lo spegnimento cancella subito ogni
-// testo in memoria e i timer: «nessun testo oltre il necessario».
+// SetSpaceConsent registra welcome.summary e space.summary (il secondo cancello). Lo spegnimento cancella
+// subito ogni testo in memoria e i timer: «nessun testo oltre il necessario». Il primo consenso del
+// processo si logga anche quando è spento e resta spento (ADR 0410 A9 punto 10), col motivo.
 func (s *Summaries) SetSpaceConsent(on bool) {
 	s.mu.Lock()
-	was := s.space
+	was, first := s.space, !s.welcomed
+	s.welcomed = true
 	s.space = on
 	if !on {
 		for _, ss := range s.sessions {
@@ -125,6 +133,9 @@ func (s *Summaries) SetSpaceConsent(on bool) {
 		s.sessions = map[string]*sessionSummary{}
 	}
 	s.mu.Unlock()
+	if first && !on && !was {
+		s.log.Info("Resoconto spento al collegamento: " + offReason(s.cfg.Host, false))
+	}
 	if on != was {
 		if on && !s.cfg.Host {
 			s.log.Info("lo spazio di lavoro ha acceso il Resoconto, ma summary=no nel file dell'host: nessun resoconto")
@@ -158,11 +169,15 @@ func (s *Summaries) NoteOff(session string) {
 	if seen {
 		return
 	}
-	why := "summary=no nel file dell'host"
+	s.log.Info("resoconto spento: "+offReason(host, space), "sessione", session)
+}
+
+// offReason dice perché il resoconto è spento: il file dell'host prima, poi lo spazio di lavoro.
+func offReason(host, space bool) string {
 	if host && !space {
-		why = "lo spazio di lavoro non ha acceso l'interruttore Resoconto"
+		return "lo spazio di lavoro non ha acceso l'interruttore Resoconto"
 	}
-	s.log.Info("resoconto spento: "+why, "sessione", session)
+	return "summary=no nel file dell'host"
 }
 
 // Offers dice se l'evento dell'agente può portare materiale per il resoconto (e quindi l'hook deve
@@ -229,6 +244,7 @@ func (s *Summaries) Handle(m HookMessage, h HookSummary) {
 		kind = protocol.SummaryTasks
 	case agent == protocol.AgentCodex && h.TranscriptPath != "" && s.cfg.CodexRoot != "":
 		ss.planPath = h.TranscriptPath
+		ss.planEvent = m.Event
 		kind = protocol.SummaryPlan
 	default:
 		s.mu.Unlock()
@@ -284,22 +300,35 @@ func (s *Summaries) emit(session, kind string) {
 		}
 		sum.Truncated = ss.dropped
 	case protocol.SummaryPlan:
-		path, root := ss.planPath, s.cfg.CodexRoot
+		path, root, event := ss.planPath, s.cfg.CodexRoot, ss.planEvent
 		s.mu.Unlock()
 		items, found, err := ReadCodexPlan(path, root)
 		if err != nil {
 			s.log.Info("piano di Codex non letto", "sessione", session, "motivo", err.Error())
 			return
 		}
-		if !found {
-			return
-		}
-		sum.Items, sum.Source = items, protocol.SummarySourceRollout
 		s.mu.Lock()
-		if s.sessions[session] == nil || !(s.cfg.Host && s.space) {
+		ss = s.sessions[session]
+		if ss == nil || !(s.cfg.Host && s.space) {
 			s.mu.Unlock()
 			return
 		}
+		sum.Source = protocol.SummarySourceRollout
+		if found {
+			sum.Items = items
+			ss.noPlanSent = false
+			break
+		}
+		// Rollout senza update_plan (Codex 0.172.0 non offre lo strumento in sessione singola, collaudo
+		// L4 del 21/12): invece di tacere si dice «no-plan-tool» (schemi 0.15.0, ADR 0410 A9 punto 7),
+		// solo allo Stop — a turno finito, non a ogni PostToolUse — e una volta per sessione finché non
+		// compare un piano vero. Forget e lo spegnimento del consenso azzerano (la sessione sparisce).
+		if event != "Stop" || ss.noPlanSent {
+			s.mu.Unlock()
+			return
+		}
+		ss.noPlanSent = true
+		sum.Items, sum.Reason = []protocol.SummaryItem{}, protocol.SummaryReasonNoPlanTool
 	}
 	s.mu.Unlock()
 	sum = protocol.FitSummary(sum)
@@ -312,7 +341,11 @@ func (s *Summaries) emit(session, kind string) {
 		return
 	}
 	raw, _ := json.Marshal(sum)
-	s.log.Info("resoconto inviato", "sessione", session, "agente", sum.Agent, "kind", kind, "voci", len(sum.Items), "byte", len(raw), "troncato", sum.Truncated)
+	args := []any{"sessione", session, "agente", sum.Agent, "kind", kind, "voci", len(sum.Items), "byte", len(raw), "troncato", sum.Truncated}
+	if sum.Reason != "" {
+		args = append(args, "motivo", sum.Reason)
+	}
+	s.log.Info("resoconto inviato", args...)
 }
 
 // Forget cancella il resoconto della sessione (SessionEnd, sessione tmux sparita): niente evento.

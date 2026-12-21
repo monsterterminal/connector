@@ -58,6 +58,10 @@ type Config struct {
 	// NoIgnoreSize fa come un tmux più vecchio della 3.2 (senza attach -f ignore-size): solo per i test
 	// del ripiego di fitRows.
 	NoIgnoreSize bool
+	// OnRedraw, se presente, è chiamata con il nome della sessione PRIMA di ogni ridisegno chiesto dal
+	// connettore (aggancio di un canale, session.refresh, session.resize): il timer di inattività non lo
+	// conta come attività dell'agente (ADR 0410 A9 punto 10, agents.Tracker.NoteRedraw).
+	OnRedraw func(session string)
 }
 
 type channel struct {
@@ -170,6 +174,7 @@ func (m *Manager) Handle(env protocol.Envelope) bool {
 			return true
 		}
 		cols := r.Cols
+		m.noteRedraw(m.sessionOf(c))
 		if c.fitRows {
 			// Righe del client, colonne della finestra (schemi 0.9.0): le colonne della richiesta non
 			// contano, si rilegge la larghezza attuale.
@@ -310,6 +315,13 @@ func (m *Manager) windowWidth(name string, c *channel) int {
 	return 80
 }
 
+// noteRedraw avvisa OnRedraw, se c'è, che il connettore sta per far ridisegnare la sessione.
+func (m *Manager) noteRedraw(session string) {
+	if m.cfg.OnRedraw != nil {
+		m.cfg.OnRedraw(session)
+	}
+}
+
 // target è il bersaglio esatto: «=nome» impedisce a tmux di agganciare per prefisso un'altra
 // sessione («lav» non deve aprire «lavoro»).
 func target(name string) string { return "=" + name }
@@ -381,6 +393,7 @@ func (m *Manager) handleOpen(env protocol.Envelope) {
 	}
 	args = append(args, "-t", target(o.Session))
 	cmd := m.tmux(args...)
+	m.noteRedraw(o.Session)
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
 		m.reply(env.ID, protocol.CodeSessionNotFound, "tmux non avviabile: "+err.Error())

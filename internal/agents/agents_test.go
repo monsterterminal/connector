@@ -223,7 +223,8 @@ func TestTimerDiInattivita(t *testing.T) {
 	}
 }
 
-// Una sessione seguita da un adattatore non passa sotto il timer finché l'adattatore non tace da 30 minuti.
+// Una sessione seguita da un adattatore non passa sotto il timer finché l'adattatore non tace da 30 minuti;
+// poi il timer vale, col nome dell'adattatore (ADR 0410 A9 punto 10).
 func TestTimerNonToccaLeSessioniConAdattatore(t *testing.T) {
 	c := &clock{t: time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)}
 	j := &fakeJournal{}
@@ -236,8 +237,116 @@ func TestTimerNonToccaLeSessioniConAdattatore(t *testing.T) {
 	}
 	c.t = c.t.Add(15 * time.Minute)
 	_ = tr.CheckIdle([]SessionActivity{{Name: "claude", Activity: c.t.Add(-35 * time.Minute)}}, NewThresholds(), 30*time.Minute)
-	if got := j.all(); len(got) != 2 || got[1].Agent != protocol.AgentGeneric {
+	if got := j.all(); len(got) != 2 || got[1].Agent != protocol.AgentClaude || got[1].Source != protocol.SourceIdle {
 		t.Fatalf("dopo 30 minuti di silenzio dell'adattatore il timer deve valere: %+v", got)
+	}
+}
+
+// ADR 0410 A9 punto 10: allo scadere dei 30 minuti di silenzio resta il nome dell'ultimo adattatore,
+// «inattivo» (la vista dice «silenzioso da…»); alla ripresa dell'output «lavora» con lo stesso nome,
+// sempre source idle-timer; nessun doppione; l'adattatore che torna a parlare riprende la sessione. Una
+// sessione chiusa dall'adattatore (SessionEnd) torna invece al livello generico, come prima.
+func TestDopoIlSilenzioDellAdattatoreRestaIlNome(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)}
+	j := &fakeJournal{}
+	tr := NewTracker(j, c.now, nil)
+	th := NewThresholds()
+	act := func(ago time.Duration) []SessionActivity {
+		return []SessionActivity{{Name: "codice", Activity: c.t.Add(-ago)}}
+	}
+	_ = tr.HandleHook(HookMessage{Event: "UserPromptSubmit", Session: "codice", Agent: protocol.AgentCodex})
+	c.t = c.t.Add(31 * time.Minute)
+	if err := tr.CheckIdle(act(31*time.Minute), th, 30*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.CheckIdle(act(31*time.Minute), th, 30*time.Minute); err != nil { // nessun doppione
+		t.Fatal(err)
+	}
+	got := j.all()
+	if len(got) != 2 || got[1] != (protocol.AgentState{Session: "codice", Agent: protocol.AgentCodex, State: protocol.StateIdle, Source: protocol.SourceIdle}) {
+		t.Fatalf("silenzio dell'adattatore: %+v", got)
+	}
+	// L'output riprende: lavora, stesso agente, source idle-timer.
+	c.t = c.t.Add(time.Minute)
+	_ = tr.CheckIdle(act(10*time.Second), th, 30*time.Minute)
+	_ = tr.CheckIdle(act(20*time.Second), th, 30*time.Minute) // nessun doppione
+	got = j.all()
+	if len(got) != 3 || got[2] != (protocol.AgentState{Session: "codice", Agent: protocol.AgentCodex, State: protocol.StateWorking, Source: protocol.SourceIdle}) {
+		t.Fatalf("ripresa dell'output: %+v", got)
+	}
+	// Di nuovo fermo oltre la soglia (ma l'adattatore tace ancora): di nuovo inattivo col nome.
+	c.t = c.t.Add(6 * time.Minute)
+	_ = tr.CheckIdle(act(6*time.Minute), th, 30*time.Minute)
+	if got = j.all(); len(got) != 4 || got[3].Agent != protocol.AgentCodex || got[3].State != protocol.StateIdle {
+		t.Fatalf("di nuovo fermo: %+v", got)
+	}
+	// L'adattatore torna a parlare: lo stato è suo e il timer non lo tocca più.
+	_ = tr.HandleHook(HookMessage{Event: "Stop", Session: "codice", Agent: protocol.AgentCodex})
+	_ = tr.CheckIdle(act(10*time.Minute), th, 30*time.Minute)
+	if got = j.all(); len(got) != 5 || got[4].State != protocol.StateFinished || got[4].Source != protocol.SourceHook {
+		t.Fatalf("adattatore di nuovo attivo: %+v", got)
+	}
+
+	// SessionEnd: l'agente è uscito, dopo il silenzio la sessione è del livello generico.
+	_ = tr.HandleHook(HookMessage{Event: "SessionEnd", Session: "codice", Agent: protocol.AgentCodex})
+	c.t = c.t.Add(31 * time.Minute)
+	_ = tr.CheckIdle(act(31*time.Minute), th, 30*time.Minute)
+	if got = j.all(); len(got) != 7 || got[6].Agent != protocol.AgentGeneric || got[6].State != protocol.StateWaiting {
+		t.Fatalf("dopo SessionEnd: %+v", got)
+	}
+	// Una sessione mai vista da un adattatore: come prima, livello generico.
+	_ = tr.CheckIdle([]SessionActivity{{Name: "shell", Activity: c.t.Add(-6 * time.Minute)}}, th, 30*time.Minute)
+	if got = j.all(); len(got) != 8 || got[7].Agent != protocol.AgentGeneric || got[7].Session != "shell" {
+		t.Fatalf("sessione senza adattatore: %+v", got)
+	}
+}
+
+// ADR 0410 A9 punto 10: il ridisegno chiesto dal connettore (NoteRedraw) non conta come attività. Un
+// campione entro RedrawGrace dal ridisegno lascia la sessione dov'era; un'attività vera dopo la grazia
+// vale; il primo campione di una sessione mai vista vale comunque (è appena nata).
+func TestTimerIgnoraIlRidisegnoDelConnettore(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 21, 12, 0, 0, 500_000_000, time.UTC)}
+	j := &fakeJournal{}
+	tr := NewTracker(j, c.now, nil)
+	th := NewThresholds()
+	at := func(ts time.Time) []SessionActivity {
+		return []SessionActivity{{Name: "shell", Activity: ts.Truncate(time.Second)}}
+	}
+	_ = tr.CheckIdle(at(c.t.Add(-6*time.Minute)), th, 30*time.Minute)
+	if got := j.all(); len(got) != 1 || got[0].State != protocol.StateWaiting {
+		t.Fatalf("fermo da 6 minuti: %+v", got)
+	}
+	// Il telefono si aggancia e chiede un ridisegno: tmux segna attività nel secondo dell'annotazione e
+	// in quello dopo (SIGWINCH all'applicazione). Nessuna delle due vale.
+	tr.NoteRedraw("shell")
+	redraw := c.t
+	c.t = c.t.Add(30 * time.Second)
+	_ = tr.CheckIdle(at(redraw), th, 30*time.Minute)
+	_ = tr.CheckIdle(at(redraw.Add(1500*time.Millisecond)), th, 30*time.Minute)
+	if got := j.all(); len(got) != 1 {
+		t.Fatalf("il ridisegno del connettore è passato per attività: %+v", got)
+	}
+	// Attività vera oltre la grazia: lavora.
+	_ = tr.CheckIdle(at(redraw.Add(RedrawGrace+time.Second)), th, 30*time.Minute)
+	if got := j.all(); len(got) != 2 || got[1].State != protocol.StateWorking || got[1].Agent != protocol.AgentGeneric {
+		t.Fatalf("attività vera dopo la grazia: %+v", got)
+	}
+	// Una sessione nuova, vista per la prima volta proprio nel suo ridisegno d'apertura: il campione vale.
+	tr.NoteRedraw("nuova")
+	_ = tr.CheckIdle([]SessionActivity{{Name: "nuova", Activity: c.t.Truncate(time.Second)}}, th, 30*time.Minute)
+	tr.mu.Lock()
+	first, seen := tr.activity["nuova"]
+	tr.mu.Unlock()
+	if !seen || !first.Equal(c.t.Truncate(time.Second)) {
+		t.Fatalf("primo campione della sessione nuova scartato: %v %v", first, seen)
+	}
+	// Nomi fuori regola: nessuna annotazione.
+	tr.NoteRedraw("a:b")
+	tr.mu.Lock()
+	_, ok := tr.redraws["a:b"]
+	tr.mu.Unlock()
+	if ok {
+		t.Fatal("annotato un nome di sessione fuori regola")
 	}
 }
 
