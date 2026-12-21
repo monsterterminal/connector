@@ -40,6 +40,20 @@
   collegamento: summary=no nel file dell'host» oppure «…: lo spazio di lavoro non ha acceso
   l'interruttore Resoconto», una volta per processo.
   `host-config`; il connettore dichiara ancora 0.14.0 finché il lotto v0.12.1 non gestisce `space.summary`.
+- **Output del terminale accorpato: un frame ogni 20 ms o 4 KiB** (ADR 0410 A9 punto 2, collaudo L4 del
+  21/12/2026): il ritardo di accorpamento passa da 5 a 20 ms e un canale con almeno 4 KiB in attesa parte
+  subito, svegliando il mittente (prima partiva in anticipo solo a 64 KiB); taglio a 64 KiB e
+  contropressione invariati. Quando il client tmux esce da solo il residuo in coda si spedisce prima di
+  `session.closed` invece di buttarlo; alla chiusura chiesta dal backend e alla caduta si scarta come prima.
+- **Finestre tmux alla misura del client più grande** (ADR 0410 A9 punto 3): a ogni `session.open`, prima
+  dell'aggancio, il connettore imposta `window-size largest` sulle finestre della sessione (`set-option -w`
+  per finestra, mai `-g`), così un canale piccolo non restringe la finestra per gli altri (il 21/12 la
+  finestra «lavoro» è rimasta a 6 righe per 83 minuti). Una finestra con `window-size` già impostata
+  dall'utente non si tocca, e nemmeno le sessioni se il valore globale nel suo `tmux.conf` non è il default
+  `latest`; nel log una volta per sessione. Il telefono con `fitRows` segue il cursore per comportamento di
+  tmux (riceve le righe in fondo, dove sta la riga d'inserimento dell'agente: condizione del BOSS, provata
+  con tmux vero); nessun `ignore-size` sui client del PC. Il client tmux di un canale chiuso o caduto era
+  già staccato: ora c'è il test.
 - **`config set` e `config get`** (ADR 0410 A9 punto 4, spec §1.11 emendata): `monsterterminal-connector
   config set summary yes|no` (e `auto_update`, `catalog_install`) valida col parser di `run`, rimpiazza la
   riga della chiave conservando commenti e ordine (o la aggiunge in coda; il file assente nasce con le righe

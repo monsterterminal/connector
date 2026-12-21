@@ -27,6 +27,7 @@ type fakeOut struct {
 	msgs     []msg
 	output   map[uint32]*bytes.Buffer
 	discards []uint32
+	flushes  []uint32
 }
 
 func (f *fakeOut) Control(typ, re string, body any) error {
@@ -48,6 +49,8 @@ func (f *fakeOut) Output(ch uint32, data []byte) error {
 }
 
 func (f *fakeOut) Discard(ch uint32) { f.mu.Lock(); f.discards = append(f.discards, ch); f.mu.Unlock() }
+
+func (f *fakeOut) Flush(ch uint32) { f.mu.Lock(); f.flushes = append(f.flushes, ch); f.mu.Unlock() }
 
 func (f *fakeOut) out(ch uint32) string {
 	f.mu.Lock()
@@ -278,6 +281,13 @@ func TestSessioneFinitaSullHost(t *testing.T) {
 	}
 	if r.m.Open() != 0 {
 		t.Fatal("canale ancora registrato")
+	}
+	// Client uscito da solo (ADR 0410 A9 punto 2): il residuo in coda si spedisce, non si butta.
+	r.out.mu.Lock()
+	flushes, discards := append([]uint32(nil), r.out.flushes...), append([]uint32(nil), r.out.discards...)
+	r.out.mu.Unlock()
+	if len(flushes) != 1 || flushes[0] != 5 || len(discards) != 0 {
+		t.Fatalf("flush %v, discard %v: attesi un Flush del canale 5 e nessun Discard", flushes, discards)
 	}
 }
 
