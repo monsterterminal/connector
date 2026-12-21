@@ -125,6 +125,15 @@ func (s AgentSummary) Validate() error {
 			}
 		}
 	}
+	// reason (schemi 0.15.0, ADR 0410 A9): solo no-plan-tool, solo con kind plan e items vuoto (allOf).
+	if s.Reason != "" {
+		if !inSet(s.Reason, SummaryReasons) {
+			return fmt.Errorf("agent.summary: reason %q fuori dall'enum", s.Reason)
+		}
+		if s.Kind != SummaryPlan || len(s.Items) > 0 {
+			return errors.New("agent.summary: reason solo con kind plan e items vuoto")
+		}
+	}
 	if size(s) > MaxEventDataBytes {
 		return fmt.Errorf("agent.summary: data di %d byte oltre il tetto di %d", size(s), MaxEventDataBytes)
 	}

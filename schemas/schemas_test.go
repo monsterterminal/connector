@@ -28,9 +28,11 @@ import (
 // motivi chiusi di catalog.install.result), 0.12.0 (2026-11-29, ADR 0410 A5: adapter per agente e attesa
 // dell'hook di Codex), 0.13.0 (2026-11-30, ADR 0410 A6: agentVersion e termsUrl nella ricetta) e 0.14.0
 // (2026-12-08, ADR 0410 A7, Fase 4: l'evento agent.summary col consenso doppio, permissionMode in
-// agent.state, capacità summary in hello, summary nel welcome). Ogni test gira su ognuna.
+// agent.state, capacità summary in hello, summary nel welcome) e 0.15.0 (2026-12-21, ADR 0410 A9: il
+// messaggio space.summary, reason no-plan-tool in agent.summary, default 120 per codexHookWaitSeconds).
+// Ogni test gira su ognuna.
 var versions = []string{"0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0",
-	"0.11.0", "0.12.0", "0.13.0", "0.14.0"}
+	"0.11.0", "0.12.0", "0.13.0", "0.14.0", "0.15.0"}
 
 func baseID(version string) string {
 	return "https://monsterterminal.com/schemas/connector/" + version + "/"
@@ -194,6 +196,19 @@ var wantMessages = map[string]map[string][]string{
 			"file.put", "request.respond", "session.buffer", "session.capture", "session.close", "session.config",
 			"session.interrupt", "session.kill", "session.open", "session.refresh", "session.rename", "session.resize",
 			"session.zoom", "sessions.list", "update.available", "update.none", "welcome"},
+	},
+	// 0.15.0 (2026-12-21, ADR 0410 A9): space.summary dal backend (il consenso dello spazio al Resoconto
+	// cambiato da vivo, senza risposta); reason facoltativo in agent.summary.
+	"0.15.0": {
+		"connector-to-backend": {"catalog.install.progress", "catalog.install.result", "error",
+			"event", "file.cancel.result", "file.put.result", "hello", "request.closed", "request.context",
+			"request.respond.result", "session.buffer.result", "session.capture.result", "session.closed",
+			"session.interrupt.result", "session.kill.result", "session.opened", "session.refresh.result",
+			"session.rename.result", "session.zoom.result", "sessions.list.result", "update.check", "update.result"},
+		"backend-to-connector": {"catalog.install", "config.update", "error", "events.ack", "file.cancel",
+			"file.put", "request.respond", "session.buffer", "session.capture", "session.close", "session.config",
+			"session.interrupt", "session.kill", "session.open", "session.refresh", "session.rename", "session.resize",
+			"session.zoom", "sessions.list", "space.summary", "update.available", "update.none", "welcome"},
 	},
 }
 

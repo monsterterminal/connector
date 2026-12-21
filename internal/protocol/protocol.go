@@ -35,6 +35,10 @@ const (
 	TypeWelcome      = "welcome"
 	TypeConfigUpdate = "config.update"
 	TypeError        = "error"
+	// TypeSpaceSummary, dagli schemi 0.15.0 (ADR 0410 A9, §2.17): il consenso dello spazio al Resoconto
+	// cambiato da vivo. Il backend lo manda solo a chi dichiara schemi ≥ 0.15.0: finché SchemaVersion
+	// resta 0.14.0 questo connettore non lo riceve, e se lo ricevesse risponderebbe TYPE_UNKNOWN.
+	TypeSpaceSummary = "space.summary"
 )
 
 // Codici di errore (§1.16).
@@ -305,6 +309,15 @@ func DecodeWelcome(body []byte) (Welcome, error) {
 // ConfigUpdate è il corpo di config.update (§1.11).
 type ConfigUpdate struct {
 	Config HostConfig `json:"config"`
+}
+
+// SpaceSummary è il corpo di space.summary (schemi 0.15.0, ADR 0410 A9, §2.17): il backend lo manda a
+// ogni connettore collegato dello spazio quando l'owner accende o spegne l'interruttore «Resoconto», nelle
+// due direzioni, senza risposta (come config.update). Vale quanto Welcome.Summary e lo sostituisce fino al
+// prossimo welcome: con Enabled falso il connettore cancella il testo in memoria e smette di emettere
+// agent.summary; con Enabled vero riprende, se summary=yes nel file dell'host.
+type SpaceSummary struct {
+	Enabled bool `json:"enabled"`
 }
 
 // ErrorBody è il corpo di error (§1.5).

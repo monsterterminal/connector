@@ -80,6 +80,13 @@ func TestCorrispondenzaAgentSummaryConLoSchema(t *testing.T) {
 		}
 	}
 	got := campiJSON(AgentSummary{})
+	// reason viene dagli schemi 0.15.0 (ADR 0410 A9) ed è l'ultimo campo dello struct: qui si confrontano
+	// gli schemi dichiarati (0.14.0), che non lo conoscono; la corrispondenza con la 0.15.0 sta in
+	// schemas_0150_test.go. omitempty: un resoconto senza reason serializza come in 0.14.0.
+	if len(got) == 0 || got[len(got)-1] != "reason" {
+		t.Fatalf("campi dello struct Go %v: atteso reason in coda (schemi 0.15.0)", got)
+	}
+	got = got[:len(got)-1]
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("campi dello struct Go %v, attesi %v (stesso ordine dello schema)", got, want)
 	}

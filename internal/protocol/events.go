@@ -159,11 +159,19 @@ const (
 	ItemCompleted  = "completed"
 )
 
+// SummaryReasonNoPlanTool è il solo valore di reason (schemi 0.15.0, ADR 0410 A9): ammesso solo con kind
+// plan e items vuoto, dice che l'agente non espone il piano (Codex senza lo strumento update_plan, collaudo
+// L4 del 21/12/2026), così la vista lo dice invece di tacere. Non esiste negli schemi 0.14.0: finché
+// SchemaVersion resta 0.14.0 il connettore non lo emette (lo farà il lotto v0.12.1).
+const SummaryReasonNoPlanTool = "no-plan-tool"
+
 // Enum dello schema events/agent.summary.json, nello stesso ordine.
 var (
 	SummaryKinds   = []string{SummaryTasks, SummaryLastMessage, SummaryPlan}
 	SummarySources = []string{SummarySourceHook, SummarySourceAPI, SummarySourceRollout}
 	ItemStatuses   = []string{ItemPending, ItemInProgress, ItemCompleted}
+	// SummaryReasons è l'enum di reason, dagli schemi 0.15.0.
+	SummaryReasons = []string{SummaryReasonNoPlanTool}
 )
 
 // Massimi dei campi di agent.summary (events/agent.summary.json). Il tetto di 4 KiB sul data
@@ -191,6 +199,9 @@ type AgentSummary struct {
 	Text      string        `json:"text"`
 	Source    string        `json:"source"`
 	Truncated bool          `json:"truncated"`
+	// Reason, dagli schemi 0.15.0 (ADR 0410 A9): SummaryReasonNoPlanTool, solo con kind plan e items
+	// vuoto; vuoto = assente (gli schemi 0.14.0 non lo conoscono).
+	Reason string `json:"reason,omitempty"`
 }
 
 // MarshalJSON scrive text con last-message e items (array, anche vuoto) con tasks e plan, come
@@ -217,5 +228,6 @@ func (s AgentSummary) MarshalJSON() ([]byte, error) {
 		Items     []SummaryItem `json:"items"`
 		Source    string        `json:"source"`
 		Truncated bool          `json:"truncated"`
-	}{s.Session, s.Agent, s.Kind, items, s.Source, s.Truncated})
+		Reason    string        `json:"reason,omitempty"`
+	}{s.Session, s.Agent, s.Kind, items, s.Source, s.Truncated, s.Reason})
 }
